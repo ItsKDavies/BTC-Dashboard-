@@ -6,7 +6,7 @@ function applyUi() { document.body.classList.toggle("notes", !!ST.notes); docume
 applyUi(); syncCtl();
 // speed: sources that only feed one view refresh only while that view is open
 ["cbS", "krS", "bsS", "okS", "bgS", "gmS", "mxS", "dbFut"].forEach((id) => { if (SRC[id]) SRC[id].when = () => ST.tab === "mkts"; });
-if (SRC.sess30) SRC.sess30.when = () => ST.tab === "sess";
+if (SRC.sess30) SRC.sess30.when = () => ST.tab === "sess" || ST.tab === "sweeps";
 function askNotif() {
   const off = (msg) => { ST.sigNotif = false; LS.set("sigNotif", false); syncCtl(); if (msg) sigToast({ dir: 0, kind: "info", txt: msg }); };
   if (!("Notification" in window)) return off("Notifications aren't available here. On iPhone, add the dashboard to your Home Screen (Share → Add to Home Screen), open it from there, then turn this on.");
