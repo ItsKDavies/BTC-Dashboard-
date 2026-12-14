@@ -25,8 +25,13 @@ function k30(q) { let rows = [...SER.m.values()]; if (q.endTime) rows = rows.fil
   await p.goto('http://dash.test/'); await p.waitForTimeout(5000);
   const info = await p.evaluate(() => { const v = swCalc(); return v && { m30: v.m30.ev.length, sweeps30: v.m30.ev.filter((e) => e.st === 'sweep' || e.st === 'late').length, breaks30: v.m30.ev.filter((e) => e.st === 'break').length, h4: v.h4.ev.length, rest30: v.m30.rest.length, rest4: v.h4.rest.length, kinds: [...new Set(v.m30.ev.map((e) => e.P.kind))] }; });
   console.log('calc', JSON.stringify(info));
+  const hit = await p.evaluate(() => { const h = SWCH.hits[SWCH.hits.length - 1]; const r = document.getElementById('swCv').getBoundingClientRect(); return h && { x: r.left + h.x, y: r.top + h.y + window.scrollY }; });
+  if (hit) { await p.mouse.click(hit.x, hit.y - (await p.evaluate(() => window.scrollY))); await p.waitForTimeout(200); console.log('tip', await p.evaluate(() => document.getElementById('swTip').textContent)); }
+  await p.locator('#swCv').evaluate((c) => c.closest('.panel').scrollIntoView()); await p.locator('#swCv').evaluate(() => 0);
+  await p.locator('#swCv').screenshot({ path: '/tmp/swchart-30m.png' });
+  await p.click('[data-swz="2"]'); await p.waitForTimeout(200); await p.locator('#swCv').screenshot({ path: '/tmp/swchart-3d.png' });
   await p.screenshot({ path: '/tmp/sw-30m.png', fullPage: true });
-  await p.click('[data-swtf="4H"]'); await p.waitForTimeout(300); await p.screenshot({ path: '/tmp/sw-4h.png', fullPage: true });
+  await p.click('[data-swtf="4H"]'); await p.waitForTimeout(300); await p.screenshot({ path: '/tmp/sw-4h.png', fullPage: true }); await p.locator('#swCv').screenshot({ path: '/tmp/swchart-4h.png' });
   // grid: tap Flow (switch), tap again (open), pick Liquidations
   await p.click('.mtab[data-main="flow"]'); await p.waitForTimeout(300);
   await p.click('.mtab[data-main="flow"]'); await p.waitForTimeout(400);

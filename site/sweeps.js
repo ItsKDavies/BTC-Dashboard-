@@ -109,11 +109,13 @@ function swScan(b, sec, births, nowS) {
         }
         if (!out) out = end >= ci + H ? "fade" : "open";
         const last = b[b.length - 1].c; Object.assign(e, { out, fav, ref, since: ((side > 0 ? ref - last : last - ref) / ref) * 100 });
+        let rx = null; for (let j = ci + 1; j <= ci + H && j < b.length; j++) { const y = b[j], p2 = side > 0 ? y.l : y.h; if (!rx || (side > 0 ? p2 < rx.p : p2 > rx.p)) rx = { t: y.t, p: p2 }; }
+        if (rx) e.rx = { ...rx, pct: ((side > 0 ? ref - rx.p : rx.p - ref) / ref) * 100 };
       }
       ev.push(e);
     }
   }
-  return { ev, rest: act.filter((L) => !L.gone && L.from <= nowS && nowS - L.from <= SWAGE[L.kind]), tf, sec };
+  return { ev, rest: act.filter((L) => !L.gone && L.from <= nowS && nowS - L.from <= SWAGE[L.kind]), tf, sec, b };
 }
 let SWC = { key: "", v: null };
 function swCalc() {
@@ -184,6 +186,79 @@ function swStats(S) {
   const tr = (nm, r, b) => `<tr${b ? ' class="tot"' : ""}><td style="text-align:left">${nm}</td><td>${r.n}</td><td class="${r.rev / r.n >= 0.5 ? "up" : ""}">${Math.round((r.rev / r.n) * 100)}%</td><td>${Math.round((r.fail / r.n) * 100)}%</td><td>${nd(r.mv / r.n, 2)}%</td></tr>`;
   return `<div class="tw"><table><thead><tr><th style="text-align:left">Level</th><th>#</th><th>Rev.</th><th>Failed</th><th>Move</th></tr></thead><tbody>${rows.map(([n, r]) => tr(n, r)).join("")}${tr("All", tot, true)}</tbody></table></div>`;
 }
+/* ---------- chart: candles, resting liquidity, sweeps and the reaction after each ---------- */
+ST.swZ = LS.get("swZ", 1);
+const SWZ = { "30m": [["12h", 24], ["1D", 48], ["3D", 144]], "4H": [["4D", 24], ["10D", 60], ["30D", 180]] };
+let SWCH = null;
+function swChart(S, px) {
+  const cv = $("#swCv"); if (!cv) return; const W = cv.clientWidth, Hh = cv.clientHeight; if (!W) return;
+  const dpr = Math.min(3, window.devicePixelRatio || 1); if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, Hh);
+  const C = { up: cssv("--up"), dn: cssv("--dn"), fg: cssv("--fg"), fg2: cssv("--fg2"), fg3: cssv("--fg3"), grid: cssv("--weak"), acc: cssv("--acc"), warn: cssv("--warn"), pu: cssv("--purple"), panel: cssv("--panel") };
+  const z = SWZ[S.tf][Math.min(2, ST.swZ)][1], b = S.b.slice(-z), sec = S.sec, t0 = b[0].t, n = b.length, padR = 62, padT = 10, padB = 18, cw = (W - padR) / (n + 2);
+  let lo = Math.min(...b.map((x) => x.l)), hi = Math.max(...b.map((x) => x.h)); const span0 = hi - lo;
+  const R = swMerge(S.rest.slice().sort((a, c) => c.w - a.w)).filter((L) => !ST.swKey || L.w >= 2);
+  const nA = R.filter((L) => L.side > 0 && L.p > px).sort((a, c) => a.p - c.p)[0], nB = R.filter((L) => L.side < 0 && L.p < px).sort((a, c) => c.p - a.p)[0];
+  if (nA && nA.p - hi < span0 * 0.6) hi = Math.max(hi, nA.p); if (nB && lo - nB.p < span0 * 0.6) lo = Math.min(lo, nB.p);
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const X = (t) => (((t - t0) / sec) + 0.5) * cw, Y = (p) => padT + ((hi - p) / (hi - lo)) * (Hh - padT - padB);
+  g.font = "10.5px system-ui,-apple-system,sans-serif"; g.textBaseline = "middle";
+  // grid + price scale
+  const stp = [50, 100, 250, 500, 1000, 2500, 5000].find((s2) => (hi - lo) / s2 <= 6) || 10000;
+  g.strokeStyle = C.grid; g.lineWidth = 1; g.fillStyle = C.fg3; g.textAlign = "left";
+  for (let p = Math.ceil(lo / stp) * stp; p < hi; p += stp) { const y = Math.round(Y(p)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W - padR, y); g.stroke(); g.fillText(n0(p), W - padR + 6, y); }
+  // day separators
+  g.fillStyle = C.fg3; g.textAlign = "center"; let lastD = "";
+  for (const x of b) { const d = new Date(x.t * 1000), k = d.toDateString(); if (k !== lastD && lastD) { const xx = Math.round(X(x.t) - cw / 2) + 0.5; g.strokeStyle = C.grid; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(xx, padT); g.lineTo(xx, Hh - padB); g.stroke(); g.setLineDash([]); g.fillText(d.toLocaleDateString([], { weekday: "short" }), xx, Hh - 7); } lastD = k; }
+  // resting liquidity
+  const tags = [], used = [];
+  for (const L of R) { if (L.p < lo || L.p > hi) continue; const y = Math.round(Y(L.p)) + 0.5, col = L.side > 0 ? C.warn : C.pu, x0 = Math.max(0, X(Math.max(L.from - sec, t0)));
+    g.strokeStyle = col; g.globalAlpha = 0.35 + 0.15 * Math.min(4, L.w); g.lineWidth = L.w >= 4 ? 1.6 : 1; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(x0, y); g.lineTo(W - padR, y); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+    tags.push({ y, col, txt: n0(L.p) }); if ((L.w >= 3 || L === nA || L === nB) && !used.some((u) => Math.abs(u - (y - 7)) < 13)) { used.push(y - 7); g.fillStyle = col; g.textAlign = "right"; g.fillText(L.lab.replace(/ \+ \d+ more$/, "+"), W - padR - 4, y - 7); } }
+  // candles
+  for (const x of b) { const cx = X(x.t), col = x.c >= x.o ? C.up : C.dn, bw = Math.max(1, cw * 0.62);
+    g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(cx) + 0.5, Y(x.h)); g.lineTo(Math.round(cx) + 0.5, Y(x.l)); g.stroke();
+    const y1 = Y(Math.max(x.o, x.c)), y2 = Y(Math.min(x.o, x.c)); g.fillRect(cx - bw / 2, y1, bw, Math.max(1, y2 - y1)); }
+  // sweeps + reactions
+  const hits = [];
+  const shown = S.ev.filter((e) => e.t >= t0 && (e.st === "break" ? e.w >= 3 : !ST.swKey || e.w >= 2)), withR = new Set(shown.filter((e) => e.rx && e.out !== "fail" && e.st !== "break").slice(-8));
+  for (const e of shown) {
+    const cx = X(e.t), yl = Y(e.P.p), dir = -e.side, oc = e.st === "break" ? C.fg3 : e.st === "live" || e.st === "testing" ? C.warn : e.out === "fail" ? C.fg3 : e.out === "open" ? C.acc : dir > 0 ? C.up : C.dn;
+    // the level that got taken: solid stub into the sweep candle
+    g.strokeStyle = e.side > 0 ? C.warn : C.pu; g.lineWidth = 1.4; g.beginPath(); g.moveTo(Math.max(0, cx - cw * 6), yl); g.lineTo(cx + cw * 0.6, yl); g.stroke();
+    if (e.st === "break") { g.strokeStyle = C.fg3; g.lineWidth = 1.5; const yy = yl; g.beginPath(); g.moveTo(cx - 3.5, yy - 3.5); g.lineTo(cx + 3.5, yy + 3.5); g.moveTo(cx + 3.5, yy - 3.5); g.lineTo(cx - 3.5, yy + 3.5); g.stroke(); hits.push({ x: cx, y: yy, e }); continue; }
+    // reaction: dotted arrow from the reclaim close to the furthest move the other way, with the %
+    if (withR.has(e) && e.ref) { const xa = X(e.ct - sec), ya = Y(e.ref), xb = X(e.rx.t), yb = Y(e.rx.p);
+      g.strokeStyle = oc; g.lineWidth = 1.5; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.stroke(); g.setLineDash([]);
+      const ang = Math.atan2(yb - ya, xb - xa); g.fillStyle = oc; g.beginPath(); g.moveTo(xb, yb); g.lineTo(xb - 7 * Math.cos(ang - 0.45), yb - 7 * Math.sin(ang - 0.45)); g.lineTo(xb - 7 * Math.cos(ang + 0.45), yb - 7 * Math.sin(ang + 0.45)); g.closePath(); g.fill();
+      const lt = pct(dir * e.rx.pct, 1); g.font = "600 10.5px system-ui,-apple-system,sans-serif"; const tw = g.measureText(lt).width + 8, lx = Math.min(W - padR - tw / 2 - 2, Math.max(tw / 2, xb)), ly = yb + (dir > 0 ? -11 : 11);
+      g.fillStyle = C.panel; g.globalAlpha = 0.85; g.fillRect(lx - tw / 2, ly - 7, tw, 14); g.globalAlpha = 1; g.fillStyle = oc; g.textAlign = "center"; g.fillText(lt, lx, ly); g.font = "10.5px system-ui,-apple-system,sans-serif"; }
+    // marker at the wick: triangle pointing the way the sweep says price should go
+    const ym = Y(e.ext) + (e.side > 0 ? -8 : 8); g.fillStyle = oc; g.beginPath();
+    if (dir < 0) { g.moveTo(cx - 5, ym - 4); g.lineTo(cx + 5, ym - 4); g.lineTo(cx, ym + 4); } else { g.moveTo(cx - 5, ym + 4); g.lineTo(cx + 5, ym + 4); g.lineTo(cx, ym - 4); }
+    g.closePath(); g.fill(); hits.push({ x: cx, y: ym, e });
+  }
+  // price line + scale tags
+  const yp = Math.round(Y(px)) + 0.5; g.strokeStyle = C.acc; g.lineWidth = 1; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(0, yp); g.lineTo(W - padR, yp); g.stroke(); g.setLineDash([]);
+  tags.push({ y: yp, col: C.acc, txt: n0(px), solid: true });
+  tags.sort((a, c) => (c.solid ? 1 : 0) - (a.solid ? 1 : 0)); const placed = [];
+  for (const tg of tags) { let y2 = tg.y; for (let k = 0; k < 6 && placed.some((q) => Math.abs(q - y2) < 16); k++) { const q = placed.find((q2) => Math.abs(q2 - y2) < 16); y2 = q + (y2 >= q ? 16 : -16); } tg.y = y2; placed.push(y2); }
+  g.textAlign = "left"; for (const tg of tags) { if (tg.y < padT || tg.y > Hh - padB) continue; g.fillStyle = tg.solid ? tg.col : C.panel; g.fillRect(W - padR + 1, tg.y - 8, padR - 2, 16); g.strokeStyle = tg.col; g.lineWidth = 1; g.strokeRect(W - padR + 1.5, tg.y - 7.5, padR - 3, 15); g.fillStyle = tg.solid ? C.panel : tg.col; g.fillText(tg.txt, W - padR + 5, tg.y); }
+  SWCH = { hits, S };
+}
+function swTip(e) {
+  if (!e) return `<span class="mut">Tap a ▲▼ marker for details</span>`;
+  if (e.st === "break") return `<b>${swT(e.t)} · Broke ${esc(e.P.lab)} ${n0(e.P.p)}</b> · closed beyond and held`;
+  const dir = -e.side;
+  return `<b>${swT(e.t)} · ${e.side > 0 ? "Swept high" : "Swept low"} ${n0(e.P.p)}</b> ${esc(e.P.lab)}${e.all.length > 1 ? ` +${e.all.length - 1}` : ""} · wick ${nd(e.depth, 2)}%${e.st === "late" ? " · late reclaim" : ""}${e.rx ? ` · reaction <span class="${dir > 0 ? "up" : "dn"}">${pct(dir * e.rx.pct, 2)}</span> by ${swT(e.rx.t)}` : ""} ${swOutTag(e)}`;
+}
+document.addEventListener("click", (ev) => {
+  const z = ev.target.closest("[data-swz]"); if (z) { ST.swZ = +z.dataset.swz; LS.set("swZ", ST.swZ); drawSweeps(); return; }
+  const cv = ev.target.closest("#swCv"); if (!cv || !SWCH) return; const r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  let best = null, bd = 22; for (const h of SWCH.hits) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.e; } }
+  $("#swTip").innerHTML = swTip(best);
+});
+window.addEventListener("resize", () => { if (ST.tab === "sweeps") drawSweeps(); });
 function drawSweeps() {
   const box = $("#swNow"); if (!box) return;
   $("#swTfSeg").innerHTML = ["30m", "4H"].map((t) => `<button data-swtf="${t}" aria-pressed="${ST.swTf === t}">${t}</button>`).join("");
@@ -191,6 +266,8 @@ function drawSweeps() {
   const v = swCalc(); if (!v) { box.innerHTML = `<div class="unavail">Loading a month of 30m candles…</div>`; return; }
   const S = ST.swTf === "4H" ? v.h4 : v.m30, px = live("spot") ? D.spot.px : v.px;
   box.innerHTML = swNowCard(S, px);
+  $("#swZoom").innerHTML = SWZ[S.tf].map(([l], i) => `<button data-swz="${i}" aria-pressed="${ST.swZ === i}">${l}</button>`).join("");
+  swChart(S, px); if (!$("#swTip").innerHTML) $("#swTip").innerHTML = swTip(null);
   $("#swPools").innerHTML = swPools(S, px); $("#swList").innerHTML = swList(S); $("#swStats").innerHTML = swStats(S);
   $("#swThr").textContent = S.sec === 1800 ? "0.6% within 8 hours" : "1.5% within 2 days";
 }
