@@ -1,6 +1,13 @@
 // Mock exchange API responses in the shapes the page expects
 const now = Math.floor(Date.now()/1000);
-function kl(interval, limit){ const sec={ '5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'8h':28800,'1d':86400 }[interval]; const out=[]; let p=80000; const start=(Math.floor(now/sec)-limit+1)*sec;
+const RW = {}; function rw(interval, limit){ // NCREAL=1: random-walk candles (no pattern to learn), like real short-term BTC
+  const sec={ '1m':60,'5m':300,'15m':900 }[interval]; const key=interval; if (RW[key]) return RW[key].slice(-limit);
+  let sd=interval.length*7919+13; const r=()=>((sd=(sd*16807)%2147483647)/2147483647); const g=()=>{ let x=0; for(let i=0;i<6;i++) x+=r(); return (x-3)/0.707; };
+  const n=1000, out=[]; let p=80250; const start=(Math.floor(now/sec)-n+1)*sec, vol=0.0009*Math.sqrt(sec/60)/1.0;
+  for(let i=0;i<n;i++){ const o=p, c=o*(1+g()*vol); const h=Math.max(o,c)*(1+r()*vol*0.6), l=Math.min(o,c)*(1-r()*vol*0.6), v=20+r()*80*Math.sqrt(sec/60), tb=v*(0.35+r()*0.3); out.push([(start+i*sec)*1000,o.toFixed(2),h.toFixed(2),l.toFixed(2),c.toFixed(2),v.toFixed(3),0,0,0,tb.toFixed(3)]); p=c; }
+  const k=80250/out[n-1][4]; out.forEach(x=>{ for(let j=1;j<=4;j++) x[j]=(x[j]*k).toFixed(2); });
+  RW[key]=out; return out.slice(-limit); }
+function kl(interval, limit){ if (process.env.NCREAL && ['1m','5m','15m'].includes(interval)) return rw(interval, limit); const sec={ '1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'8h':28800,'1d':86400 }[interval]; const out=[]; let p=80000; const start=(Math.floor(now/sec)-limit+1)*sec;
   for(let i=0;i<limit;i++){ const o=p, c=p+(Math.sin(i/7)*60)+(Math.random()-0.5)*80; const h=Math.max(o,c)+30, l=Math.min(o,c)-30, v=50+Math.random()*100; out.push([ (start+i*sec)*1000, o.toFixed(2), h.toFixed(2), l.toFixed(2), c.toFixed(2), v.toFixed(4), (start+i*sec+sec)*1000-1, (v*c).toFixed(2), 1000, (v*(0.4+Math.random()*0.2)).toFixed(4), '0','0']); p=c; } return out; }
 const rub = (n, f, sec=300) => Array.from({length:n}, (_,i)=>[String((Math.floor(now/sec)*sec - i*sec)*1000), ...f(i)]);
 function sampleRss(host) {
@@ -69,6 +76,14 @@ module.exports = function(url, method){
     const am = altAnswer(u, q); if (am !== undefined) return am;
     if (u.pathname.endsWith('/ticker/24hr')) return {lastPrice:'80283.10',priceChangePercent:'-1.60',highPrice:'81682',lowPrice:'79221',volume:'11000',quoteVolume:'889222877'};
     if (u.pathname.endsWith('/klines')) return kl(q.interval, +q.limit);
+    if (u.pathname.endsWith('/depth')) { const m=80283; return { bids: Array.from({length:200},(_,i)=>[String(m-0.5-i*1.5), String(0.2+Math.random()*2)]), asks: Array.from({length:200},(_,i)=>[String(m+0.5+i*1.5), String(0.2+Math.random()*1.6)]) }; }
+  }
+  if (u.host==='api.elections.kalshi.com' && u.pathname.endsWith('/markets')) {
+    if (process.env.NOKAL) return {__status:503};
+    const t1=(Math.floor(Date.now()/900000)+1)*900, tk=(t)=>'KXBTC15M-26DEC16'+new Date(t*1000).toISOString().slice(11,16).replace(':','');
+    if (q.series_ticker==='KXBTC5M') return { markets: [], cursor: '' };
+    if (q.status==='open') return { markets: [{ ticker: tk(t1), open_time: new Date((t1-900)*1000).toISOString(), close_time: new Date(t1*1000).toISOString(), floor_strike: 80231.57, yes_bid_dollars: '0.5400', yes_ask_dollars: '0.5600', no_bid_dollars: '0.4400', no_ask_dollars: '0.4600', last_price_dollars: '0.5500', volume_fp: '18234.00', open_interest_fp: '9120.00', status: 'active' }], cursor: '' };
+    return { markets: Array.from({length:+q.limit||24},(_,i)=>{ const c=t1-900*(i+1); return { ticker: tk(c), open_time: new Date((c-900)*1000).toISOString(), close_time: new Date(c*1000).toISOString(), floor_strike: 80200+i, result: (i*7)%3===0?'no':'yes', expiration_value: String(80210+i), status: 'finalized' }; }), cursor: '' };
   }
   if (u.host==='api.exchange.coinbase.com') { if (u.pathname.endsWith('/stats')) return {last:'80250.5',open:'80800',volume:'9100',high:'81500',low:'79200'};
     if (u.pathname.endsWith('/trades')) return Array.from({length:300},(_,i)=>({trade_id:900000-i, time:new Date(Date.now()-i*2000).toISOString(), size:String(Math.random()*0.5), side:Math.random()>0.5?'buy':'sell', price:'80250'}));

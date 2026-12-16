@@ -14,6 +14,7 @@
 /px/htx/*      https://api.hbdm.com/:splat         200
 /px/bitmex/*   https://www.bitmex.com/:splat       200
 # Coinalyze (/px/cz) needs a server-side key, so it only works on Cloudflare (functions/px)
+/px/kalshi/*   https://api.elections.kalshi.com/:splat 200
 /px/fng/*      https://api.alternative.me/:splat   200
 /px/ff/*       https://nfs.faireconomy.media/:splat 200
 # News feeds (RSS)

@@ -15,6 +15,7 @@ const UP = {
   htx: "https://api.hbdm.com",
   bitmex: "https://www.bitmex.com",
   cz: "https://api.coinalyze.net", // needs the COINALYZE_KEY environment variable (Cloudflare Pages → Settings → Variables and Secrets)
+  kalshi: "https://api.elections.kalshi.com", // public market data (Kalshi BTC 15-minute windows)
   fng: "https://api.alternative.me",
   ff: "https://nfs.faireconomy.media",
   // news RSS feeds
@@ -27,7 +28,7 @@ const UP = {
 };
 const NEWS = new Set(["coindesk", "ctg", "theblock", "decrypt", "btcmag", "gnews"]);
 // Seconds Cloudflare's edge may reuse a successful response (cuts repeat calls to the exchanges).
-const TTL = { cz: 45, fng: 3600, ff: 1800, coindesk: 300, ctg: 300, theblock: 300, decrypt: 300, btcmag: 300, gnews: 300 };
+const TTL = { kalshi: 2, cz: 45, fng: 3600, ff: 1800, coindesk: 300, ctg: 300, theblock: 300, decrypt: 300, btcmag: 300, gnews: 300 };
 const DEFAULT_TTL = 15;
 
 export async function onRequest({ request, env }) {

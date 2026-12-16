@@ -45,3 +45,9 @@ nwTb,News: The Block,"News tab, Overview headlines",300s,1,0.2,yes,yes,no,yes,ne
 nwDc,News: Decrypt,"News tab, Overview headlines",300s,1,0.2,yes,yes,no,yes,news.js,https://decrypt.co/feed
 nwBm,News: Bitcoin Magazine,"News tab, Overview headlines",300s,1,0.2,yes,yes,no,yes,news.js,https://bitcoinmagazine.com/.rss/full/
 nwGn,News: Google News,"News tab, Overview headlines",300s,1,0.2,yes,yes,no,yes,news.js,https://news.google.com/rss/search?q=bitcoin+OR+crypto+when:1d
+nc1,Binance spot 1m,"Next candle: live candle, short-term volatility (only while the view is open)",5s,1,12.0,no,no,no,yes,next.js:63,https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m
+nc5,Binance spot 5m · 3.5 days,"Next candle: 5m model and history (only while open)",15s,1,4.0,no,no,no,yes,next.js:64,https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=5m&limit=1000
+nc15,Binance spot 15m · 10 days,"Next candle: 15m model and history (only while open)",20s,1,3.0,no,no,no,yes,next.js:65,https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=1000
+ncBook,Binance spot order book,"Next candle: bid/ask imbalance (only while open)",5s,1,12.0,no,no,no,yes,next.js:66,https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=500
+ncKal,Kalshi BTC up/down markets,"Next candle: Kalshi Yes/No prices (only while open)",5s,1-2,12.0,yes (/px/kalshi),yes,no,yes,next.js:83,https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXBTC15M&status=open
+ncKalH,Kalshi settled windows,"Next candle: recent Kalshi results (only while open)",90s,1,0.7,yes (/px/kalshi),yes,no,yes,next.js:89,https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXBTC15M&status=settled

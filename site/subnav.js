@@ -3,6 +3,7 @@
    Tap a main tab to go to it; tap it again (or the small arrow) to open a grid of everything inside it.
    The current view's name shows under the main tab. */
 const SUBI = {
+  odds: '<path d="M4 18h16"/><path d="M7 15l4-5 3 3 5-7"/><path d="M16 6h3v3"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   sweep: '<path d="M3 8h18" stroke-dasharray="2.5 2.5"/><path d="M10 4v15"/><rect x="7.5" y="10" width="5" height="6" rx="1"/><path d="M15 12l2.5 3.5L20 12"/>',
   gauge: '<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/><circle cx="12" cy="17" r="1.2"/>',
@@ -24,6 +25,7 @@ const SUBI = {
 };
 const SUBM = {
   now: ["clock", "Bias, levels and what changed"],
+  next: ["odds", "Up/down odds, 5m & 15m · Kalshi"],
   sweeps: ["sweep", "Stops taken and reclaimed"],
   regime: ["gauge", "Trend, range or squeeze"],
   struct: ["zig", "BOS and CHoCH, 30m to daily"],

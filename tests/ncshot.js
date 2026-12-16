@@ -1,0 +1,15 @@
+const { chromium } = require('playwright'); const fs = require('fs'); const mock = require('./mock.js');
+(async () => { const w=+(process.argv[2]||390), theme=process.argv[3]||'neon';
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport:{width:w,height:844}, colorScheme:'dark', deviceScaleFactor:2, isMobile:w<600, hasTouch:w<600 }); const p = await ctx.newPage();
+  await p.addInitScript((t)=>{ localStorage.setItem('v2.cstyle', JSON.stringify(t)); localStorage.setItem('v2.tab', '"next"'); }, theme);
+  await p.routeWebSocket(/./, ws => ws.close());
+  await p.route('**/*', async r => { const u=r.request().url();
+    if (u==='http://dash.test/') return r.fulfill({ body: fs.readFileSync('../site/index.html'), contentType:'text/html' });
+    const sf = u.match(/^http:\/\/dash\.test\/([\w.]+\.(js|webmanifest|png))(?:\?.*)?$/); if (sf) return r.fulfill({ body: fs.readFileSync('../site/'+sf[1]), contentType: sf[2]==='js'?'text/javascript':'application/octet-stream' });
+    let target=u; const m=u.match(/^http:\/\/dash\.test\/px\/(\w+)(\/.*)$/); if (m) target = ({kalshi:'https://api.elections.kalshi.com',okx:'https://www.okx.com'}[m[1]]||'https://x.invalid') + m[2];
+    let res=null; try{res=mock(target);}catch(e){} if (res && !res.__status && !res.__xml) return r.fulfill({ body: JSON.stringify(res), contentType:'application/json' }); return r.abort(); });
+  await p.goto('http://dash.test/'); await p.waitForTimeout(7000);
+  await p.evaluate(()=>{ document.querySelectorAll('.toast,.sigtoast,[class*=toast]').forEach(e=>e.remove()); });
+  const panels = await p.$$('[data-view="next"] > .panel');
+  for (let i=0;i<3;i++) await panels[i].screenshot({ path: `s3/ncp${i}-${w}-${theme}.png` });
+  await b.close(); })();
