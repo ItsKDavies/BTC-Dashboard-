@@ -83,7 +83,7 @@ module.exports = function(url, method){
     const t1=(Math.floor(Date.now()/900000)+1)*900, tk=(t)=>'KXBTC15M-26DEC16'+new Date(t*1000).toISOString().slice(11,16).replace(':','');
     if (q.series_ticker==='KXBTC5M') return { markets: [], cursor: '' };
     if (q.status==='open') return { markets: [{ ticker: tk(t1), open_time: new Date((t1-900)*1000).toISOString(), close_time: new Date(t1*1000).toISOString(), floor_strike: 80231.57, yes_bid_dollars: '0.5400', yes_ask_dollars: '0.5600', no_bid_dollars: '0.4400', no_ask_dollars: '0.4600', last_price_dollars: '0.5500', volume_fp: '18234.00', open_interest_fp: '9120.00', status: 'active' }], cursor: '' };
-    return { markets: Array.from({length:+q.limit||24},(_,i)=>{ const c=t1-900*(i+1); return { ticker: tk(c), open_time: new Date((c-900)*1000).toISOString(), close_time: new Date(c*1000).toISOString(), floor_strike: 80200+i, result: (i*7)%3===0?'no':'yes', expiration_value: String(80210+i), status: 'finalized' }; }), cursor: '' };
+    return { markets: Array.from({length:+q.limit||24},(_,i)=>{ const c=t1-900*(i+1); return { ticker: tk(c), open_time: new Date((c-900)*1000).toISOString(), close_time: new Date(c*1000).toISOString(), floor_strike: 80200+i, result: (i*7)%3===0?'no':'yes', expiration_value: String(80200+i+((i*7)%3===0?-1:1)*(40+((i*37)%9)*35)), status: 'finalized' }; }), cursor: '' };
   }
   if (u.host==='api.exchange.coinbase.com') { if (u.pathname.endsWith('/stats')) return {last:'80250.5',open:'80800',volume:'9100',high:'81500',low:'79200'};
     if (u.pathname.endsWith('/trades')) return Array.from({length:300},(_,i)=>({trade_id:900000-i, time:new Date(Date.now()-i*2000).toISOString(), size:String(Math.random()*0.5), side:Math.random()>0.5?'buy':'sell', price:'80250'}));

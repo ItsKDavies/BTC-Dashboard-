@@ -90,7 +90,10 @@ def("ncKal", "Kalshi BTC up/down markets", "Next candle: Kalshi Yes/No prices", 
   return { m15, m5, no5At };
 }, true);
 def("ncKalH", "Kalshi settled windows", "Next candle: recent Kalshi results", 90000, async () => {
-  const s = await kGet("KXBTC15M", "settled", 24); return { s: s.sort((a, b) => b.close - a.close) };
+  const s = (await kGet("KXBTC15M", "settled", 100)).sort((a, b) => b.close - a.close);
+  // how far Kalshi's own index actually moved per window (settlement average minus target), recent windows weighted more
+  const mv = s.filter((m) => ok(m.exp) && ok(m.K) && m.K > 0 && m.exp > 0).map((m) => m.exp - m.K); let w = 0, ss = 0; mv.forEach((d, i) => { const q = Math.pow(0.97, i); ss += q * d * d; w += q; });
+  return { s, mv15: mv.length >= 20 ? Math.sqrt(ss / w) : null, nMv: mv.length };
 }, true);
 ["nc1", "nc5", "nc15", "ncBook", "ncKal", "ncKalH"].forEach((id) => (SRC[id].when = ncOn));
 if (SRC.sess30) { const w0 = SRC.sess30.when; SRC.sess30.when = () => ncOn() || (w0 ? w0() : true); } // nearby liquidity uses the Sweeps levels
@@ -169,7 +172,8 @@ function ncVol() { // per-second log volatility: short and 4-hour 1m reads plus 
   const rv = (a, n) => { const rr = []; for (let i = Math.max(1, a.length - n); i < a.length; i++) rr.push(Math.log(a[i].c / a[i - 1].c)); if (rr.length < 20) return null; const m = rr.reduce((x, y) => x + y, 0) / rr.length; return Math.sqrt(rr.reduce((x, y) => x + (y - m) ** 2, 0) / (rr.length - 1) / 60); };
   const k1 = live("nc1") ? D.nc1.k : null, vS = k1 ? rv(k1, 60) : null, vL = k1 ? rv(k1, 240) : null;
   const M = NC.model["15m"] || NC.model["5m"], vC = M ? M.S.sd[M.S.sd.length - 1] / Math.sqrt(M === NC.model["15m"] ? 900 : 300) : null;
-  const vs = [[vS, 0.4], [vL, 0.3], [vC, 0.3]].filter(([v]) => ok(v) && v > 0); if (!vs.length) return null;
+  const vK = live("ncKalH") && D.ncKalH.mv15 && live("spot") ? D.ncKalH.mv15 / D.spot.px / Math.sqrt(900) : null; // Kalshi windows: what actually settled
+  const vs = [[vS, 0.3], [vL, 0.2], [vC, 0.2], [vK, 0.45]].filter(([v]) => ok(v) && v > 0); if (!vs.length) return null;
   const w = vs.reduce((a, x) => a + x[1], 0), blend = Math.sqrt(vs.reduce((a, [v, q]) => a + v * v * q, 0) / w), top = Math.max(...vs.map((x) => x[0]));
   return Math.max(blend, top * 0.85) * 1.12; // 1-minute returns understate 15-minute swings a little, so round up
 }
@@ -392,7 +396,7 @@ function ncKalHTML(R15) {
     const L = NC.log.filter((e) => e.tf === "15m"), ny = H.filter((m) => m.res === "yes").length, nn = H.filter((m) => m.res === "no").length;
     const cells = H.slice(0, 16).reverse().map((m) => { const y = m.res === "yes", n = m.res === "no", lg = L.find((e) => e.t === m.close - 900), call = lg ? ((lg.p >= 0.5) === y ? "✓" : "✗") : "";
       return `<span class="${y ? "u" : n ? "d" : ""}" title="${esc(m.tk)}"><b>${y ? "▲" : n ? "▼" : "·"}</b><small>${ncTime(m.close).replace(/\s?[AP]M$/i, "")}</small>${call ? `<em>${call}</em>` : ""}</span>`; });
-    out.push(`<div class="nkh"><span>Last ${H.length} windows</span><span><b class="up">${ny} up</b> <b class="dn">${nn} down</b></span></div><div class="nkst">${cells.join("")}</div>`);
+    out.push(`<div class="nkh"><span>Last ${H.length} windows${D.ncKalH.mv15 ? ` · typical move ±$${n0(D.ncKalH.mv15)}` : ""}</span><span><b class="up">${ny} up</b> <b class="dn">${nn} down</b></span></div><div class="nkst">${cells.join("")}</div>`);
   }
   return out.join("");
 }
