@@ -11,7 +11,7 @@
    • Kalshi's own Yes/No prices (public API through /px/kalshi), the gap to the model after Kalshi's taker fee, recent results.
    Everything is an estimate. Short windows are close to coin flips; the "How much to trust it" panel shows how close. */
 
-const NC = { tf: LS.get("ncTf", "15m"), log: LS.get("ncLog", []), px: [], flow: new Map(), cbAt: 0, cbPx: null, bnAt: 0, bnPx: null, model: {}, lastNext: {}, tgt: {}, off: null };
+const NC = { path: {}, tf: LS.get("ncTf", "15m"), log: LS.get("ncLog", []), px: [], flow: new Map(), cbAt: 0, cbPx: null, bnAt: 0, bnPx: null, model: {}, lastNext: {}, tgt: {}, off: null };
 const NC_TF = { "5m": 300, "15m": 900 };
 const ncOn = () => ST.tab === "next";
 const ncSig = (x) => 1 / (1 + Math.exp(-x));
@@ -165,13 +165,16 @@ function ncForming(tf, t0) { // the candle that's printing now, from 1m candles 
   const id = tf === "5m" ? "nc5" : "nc15"; if (live(id)) { const x = D[id].k[D[id].k.length - 1]; if (x.t === t0) return x; }
   return null;
 }
-function ncVol() { // per-second log volatility: recent 1m candles blended with the 15m read, a little extra for fat tails
-  let v1 = null, v2 = null;
-  if (live("nc1") && D.nc1.k.length > 30) { const a = D.nc1.k, rr = []; for (let i = Math.max(1, a.length - 90); i < a.length; i++) rr.push(Math.log(a[i].c / a[i - 1].c)); const m = rr.reduce((x, y) => x + y, 0) / rr.length; v1 = Math.sqrt(rr.reduce((x, y) => x + (y - m) ** 2, 0) / (rr.length - 1) / 60); }
-  const M = NC.model["15m"] || NC.model["5m"]; if (M) v2 = M.S.sd[M.S.sd.length - 1] / Math.sqrt(M === NC.model["15m"] ? 900 : 300);
-  const v = ok(v1) && ok(v2) ? Math.sqrt(0.55 * v1 * v1 + 0.45 * v2 * v2) : ok(v1) ? v1 : v2;
-  return ok(v) && v > 0 ? v * 1.08 : null;
+function ncVol() { // per-second log volatility: short and 4-hour 1m reads plus the 15m read, leaning to the higher ones
+  const rv = (a, n) => { const rr = []; for (let i = Math.max(1, a.length - n); i < a.length; i++) rr.push(Math.log(a[i].c / a[i - 1].c)); if (rr.length < 20) return null; const m = rr.reduce((x, y) => x + y, 0) / rr.length; return Math.sqrt(rr.reduce((x, y) => x + (y - m) ** 2, 0) / (rr.length - 1) / 60); };
+  const k1 = live("nc1") ? D.nc1.k : null, vS = k1 ? rv(k1, 60) : null, vL = k1 ? rv(k1, 240) : null;
+  const M = NC.model["15m"] || NC.model["5m"], vC = M ? M.S.sd[M.S.sd.length - 1] / Math.sqrt(M === NC.model["15m"] ? 900 : 300) : null;
+  const vs = [[vS, 0.4], [vL, 0.3], [vC, 0.3]].filter(([v]) => ok(v) && v > 0); if (!vs.length) return null;
+  const w = vs.reduce((a, x) => a + x[1], 0), blend = Math.sqrt(vs.reduce((a, [v, q]) => a + v * v * q, 0) / w), top = Math.max(...vs.map((x) => x[0]));
+  return Math.max(blend, top * 0.85) * 1.12; // 1-minute returns understate 15-minute swings a little, so round up
 }
+// fat tails: mostly normal, sometimes a burst of twice the volatility (BTC jumps)
+const ncTail = (d, sd) => 0.8 * ncPhi(d / sd) + 0.2 * ncPhi(d / (2.2 * sd));
 function ncTarget(tf, t0, mk, P) { // Kalshi's target if listed, else the average of the minute before the window opened
   if (mk && ok(mk.K) && mk.K > 0) {
     const pre = NC.px.filter(([t]) => t >= t0 - 60 && t < t0); // learn how far our price runs from the index Kalshi uses
@@ -191,7 +194,7 @@ function ncWindow(tf, P, K, sigS, mu, nowS) { // P(final 60s average ≥ target)
   else { const have = NC.px.filter(([t]) => t >= close - 60 && t <= nowS), kn = 60 - tau, kAvg = have.length ? have.reduce((a, b) => a + b[1], 0) / have.length : P;
     mean = (kAvg * kn + P * tau * (1 + (mu * tau) / 2)) / 60; sd = (P * sigS * Math.sqrt(tau ** 3 / 3)) / 60; }
   sd = Math.max(sd, P * 2e-6);
-  return { p: ncPhi((mean - K) / sd), mean, sd, tau, t0, close };
+  return { p: ncTail(mean - K, sd), mean, sd, tau, t0, close };
 }
 function ncTilts(tf, P, sigS, nowS) { // live reads that candles can't backtest: kept small, ±0.25 logit each (about ±6 points)
   const sec = NC_TF[tf], hz = tf === "5m" ? 1 : 0.65, out = [], add = (name, why, z) => out.push({ name, why, z: ok(z) ? Math.max(-0.25, Math.min(0.25, z)) : 0 });
@@ -227,9 +230,11 @@ function ncCalc(tf, nowS) {
   const pDir = Math.max(0.3, Math.min(0.7, ncSig(zCur + tz))), mu = (ncInv(pDir) * sigS) / Math.sqrt(sec);
   const mk = live("ncKal") ? kCur(tf === "5m" ? D.ncKal.m5 : D.ncKal.m15, sec, nowS) : null, T = ncTarget(tf, t0, mk, P), W = ncWindow(tf, P, T.K, sigS, mu, nowS);
   const pNext = ncSig(zNext + tz), s1 = P * sigS * Math.sqrt(sec), med = P + ncInv(pNext) * s1;
+  let impl = null; // the move size Kalshi's price implies, for the same window maths
+  if (mk && ok(mk.yb) && ok(mk.ya) && mk.ya > 0 && mk.yb > 0) { const m = (mk.yb + mk.ya) / 2, z = ncInv(m), d = W.mean - T.K; if (Math.abs(z) > 0.12 && Math.sign(z) === Math.sign(d) && W.tau > 20) { const sdM = d / z, f = W.tau > 60 ? Math.sqrt(W.tau - 40) : Math.sqrt(W.tau ** 3 / 3) / 60; impl = (sdM / f) * Math.sqrt(sec); } }
   let edge = null; if (mk && ok(mk.ya) && ok(mk.na) && mk.ya > 0 && mk.na > 0) edge = { yes: W.p - mk.ya - ncFee(mk.ya), no: 1 - W.p - mk.na - ncFee(mk.na), mid: ok(mk.yb) ? (mk.yb + mk.ya) / 2 : mk.ya };
   const hf = M ? M.stats.hour[new Date(nowS * 1000).getUTCHours()] : null;
-  return { tf, sec, P, src: pp.src, sigS, t0, M, form, sp, zCur, zNext, tz, tilts, drivers, pDir, W, K: T.K, tsrc: T.src, mk, edge, pNext, s1, med, hf };
+  return { impl, tf, sec, P, src: pp.src, sigS, t0, M, form, sp, zCur, zNext, tz, tilts, drivers, pDir, W, K: T.K, tsrc: T.src, mk, edge, pNext, s1, med, hf };
 }
 function ncTrack(R, nowS) { // remember the "next candle" call from a window's last 20 s, then score it when that candle closes
   const tf = R.tf, sec = R.sec, t0 = R.t0; let ch = false;
@@ -242,29 +247,43 @@ function ncTrack(R, nowS) { // remember the "next candle" call from a window's l
 
 /* ---------- drawing ---------- */
 // Cards are built once and then updated in place, so the dial and the countdown can move smoothly
+const NC_TICKS = (() => { let o = ""; for (let i = 0; i < 60; i++) { const a = (i / 60) * Math.PI * 2, M = i % 5 === 0, r1 = M ? 50.8 : 52, r2 = 54.6, x = (r) => (60 + r * Math.sin(a)).toFixed(2), y = (r) => (60 - r * Math.cos(a)).toFixed(2); o += `<line class="${M ? "tk M" : "tk"}" x1="${x(r1)}" y1="${y(r1)}" x2="${x(r2)}" y2="${y(r2)}"/>`; } return o; })();
 function ncCardShell(tf) {
   return `<div class="ncc" data-nctf="${tf}" role="button" tabindex="0" aria-pressed="false">
-    <div class="nch"><b>${tf === "5m" ? "5 min" : "15 min"}</b><span class="nctag" hidden>Kalshi</span><span class="ncsel">on chart</span></div>
-    <div class="ncdial"><svg viewBox="0 0 120 120" aria-hidden="true">
-      <circle class="nd-tt" cx="60" cy="60" r="56.5"/><circle class="nd-t" cx="60" cy="60" r="56.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 60 60)"/>
-      <circle class="nd-dn" cx="60" cy="60" r="45"/><circle class="nd-up" cx="60" cy="60" r="45" pathLength="100" stroke-dasharray="50 100" transform="rotate(-90 60 60)"/>
-      <line class="nd-mid" x1="60" y1="99" x2="60" y2="111"/><g class="nd-kg"><circle class="nd-k" cx="60" cy="15" r="5"/></g></svg>
+    <div class="nch"><b>${tf === "5m" ? "5 min" : "15 min"}</b><span class="nctag" hidden>Kalshi</span><span class="ncwin"></span></div>
+    <div class="ncdial"><svg viewBox="0 0 120 120" aria-hidden="true"><defs>
+        <radialGradient id="ncG${tf}" cx="50%" cy="35%" r="65%"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset=".6" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></radialGradient>
+        <linearGradient id="ncU${tf}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="su1"/><stop offset="1" class="su2"/></linearGradient></defs>
+      ${NC_TICKS}<circle class="nd-tt" cx="60" cy="60" r="58"/><circle class="nd-t" cx="60" cy="60" r="58" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 60 60)"/>
+      <circle class="nd-dn" cx="60" cy="60" r="44"/><circle class="nd-up" cx="60" cy="60" r="44" pathLength="100" stroke-dasharray="50 100" transform="rotate(-90 60 60)" style="stroke:url(#ncU${tf})"/>
+      <circle cx="60" cy="60" r="37" fill="url(#ncG${tf})" class="nd-glass"/>
+      <line class="nd-mid" x1="60" y1="98" x2="60" y2="108"/><g class="nd-kg"><circle class="nd-k" cx="60" cy="16" r="4.6"/></g></svg>
       <div class="ncdc"><span class="ncdl">–</span><b class="ncdp">–</b><span class="ncdt">–</span></div></div>
+    <div class="ncpathw"><svg class="ncpath" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="16" y2="16" class="pm"/><path class="pa"/><polyline class="pk"/><polyline class="pl"/></svg><div class="ncpl"><span>Odds this window</span><span class="pkl" hidden>Kalshi</span></div></div>
     <div class="nctrk" title="Where price sits against the target, scaled by how much the settlement average can still move"><i class="band"></i><i class="tgt"></i><i class="dot"></i></div>
     <div class="ncs"><span>Target <b class="v-k">–</b></span><b class="v-d">–</b></div>
     <div class="nck"></div>
     <div class="ncn"></div>
   </div>`;
 }
-const ncGhost = (up) => `<svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><line x1="6" y1="1" x2="6" y2="17" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2"/><rect x="2" y="${up ? 4 : 6}" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity=".3" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 1.5"/></svg>`;
+const ncPctH = (p) => (p >= 0.995 ? `99<small>%+</small>` : p <= 0.005 ? `<1<small>%</small>` : `${Math.round(p * 100)}<small>%</small>`);
+function ncPathUpd(el, R) { // how this window's odds have moved, with Kalshi's mid as a dashed line
+  const H = (NC.path[R.tf] = NC.path[R.tf] && NC.path[R.tf].t0 === R.t0 ? NC.path[R.tf] : { t0: R.t0, pts: [] }), t = Date.now() / 1000, mk = R.mk;
+  const km = mk && ok(mk.yb) && ok(mk.ya) && mk.ya > 0 ? (mk.yb + mk.ya) / 2 : null; if (!H.pts.length || t - H.pts[H.pts.length - 1][0] >= 1) H.pts.push([t, R.W.p, km]);
+  const X = (x) => (((x - R.t0) / R.sec) * 100).toFixed(2), Y = (v) => (2 + (1 - v) * 28).toFixed(2), P = H.pts;
+  const ln = P.map((q) => `${X(q[0])},${Y(q[1])}`).join(" "), kp = P.filter((q) => q[2] != null).map((q) => `${X(q[0])},${Y(q[2])}`).join(" ");
+  el.querySelector(".pl").setAttribute("points", ln); el.querySelector(".pk").setAttribute("points", kp); el.querySelector(".pkl").hidden = !kp;
+  el.querySelector(".pa").setAttribute("d", P.length > 1 ? `M${X(P[0][0])},16 L${ln.replace(/ /g, " L")} L${X(P[P.length - 1][0])},16 Z` : "");
+}
 function ncCardUpd(el, R) {
   const W = R.W, up = W.p >= 0.5, fav = up ? W.p : 1 - W.p, d = R.P - R.K, q = (s) => el.querySelector(s);
   el.dataset.d = Math.abs(W.p - 0.5) < 0.03 ? "flat" : up ? "up" : "dn"; el.setAttribute("aria-pressed", NC.tf === R.tf);
   q(".nd-t").setAttribute("stroke-dasharray", `${((1 - W.tau / R.sec) * 100).toFixed(2)} 100`);
   q(".nd-up").setAttribute("stroke-dasharray", `${(W.p * 100).toFixed(2)} 100`);
   q(".nd-kg").style.transform = `rotate(${(W.p * 360).toFixed(1)}deg)`;
-  q(".ncdl").textContent = up ? "▲ Up" : "▼ Down"; q(".ncdp").textContent = ncPct(fav); q(".ncdt").textContent = ncClock(W.tau) + " left";
-  // distance track: target in the middle, ±3 settlement standard deviations across
+  q(".ncdl").textContent = Math.abs(W.p - 0.5) < 0.03 ? "Toss-up" : up ? "▲ Up" : "▼ Down"; const ph = ncPctH(fav); if (q(".ncdp").innerHTML !== ph) q(".ncdp").innerHTML = ph; q(".ncdt").textContent = ncClock(W.tau);
+  q(".ncwin").textContent = `${ncTime(W.t0).replace(/\s?[AP]M$/i, "")}–${ncTime(W.close).replace(/\s?[AP]M$/i, "")}`;
+  ncPathUpd(el, R);
   const span = Math.max(W.sd * 3, R.P * 0.0002), X = (p) => Math.max(0, Math.min(100, 50 + ((p - R.K) / span) * 50));
   const b = q(".band"); b.style.left = X(W.mean - W.sd) + "%"; b.style.width = Math.max(1, X(W.mean + W.sd) - X(W.mean - W.sd)) + "%";
   const dot = q(".dot"); dot.style.left = X(R.P) + "%"; dot.classList.toggle("edge", X(R.P) <= 0 || X(R.P) >= 100);
@@ -272,13 +291,14 @@ function ncCardUpd(el, R) {
   q(".nctag").hidden = !R.mk;
   let kal;
   if (R.mk) {
-    const e = R.edge, best = e ? (e.yes >= e.no ? ["Yes", e.yes] : ["No", e.no]) : null;
-    kal = `<span class="kp y">Yes ${ncCt(R.mk.ya)}</span><span class="kp n">No ${ncCt(R.mk.na)}</span>${best && best[1] > 0.005 ? `<em class="${best[0] === "Yes" ? "up" : "dn"}">${best[0]} ${sgn(best[1] * 100, 1)}¢ vs model</em>` : `<em class="mut">${best ? "No gap after fee" : "No asks"}</em>`}`;
+    const e = R.edge, best = e ? (e.yes >= e.no ? ["Yes", e.yes] : ["No", e.no]) : null, big = best && best[1] > 0.08;
+    kal = `<span class="kp y">Yes ${ncCt(R.mk.ya)}</span><span class="kp n">No ${ncCt(R.mk.na)}</span>${best && best[1] > 0.005 ? `<em class="${big ? "wn" : best[0] === "Yes" ? "up" : "dn"}" title="${big ? "A gap this big usually means the market sees more movement than the model" : ""}">${best[0]} ${sgn(best[1] * 100, 1)}¢${big ? " · big gap" : " vs model"}</em>` : `<em class="mut">${best ? "In line with model" : "No asks"}</em>`}`;
   } else kal = `<em class="mut">${R.tf === "5m" ? "Model only · no Kalshi 5m" : status("ncKal") === "wait" ? "Loading Kalshi…" : "Model only · Kalshi not answering"}</em>`;
   const kk = q(".nck"); if (kk.innerHTML !== kal) kk.innerHTML = kal;
   const nUp = R.pNext >= 0.5, nx = `<span>Next ${R.tf}</span><b class="${nUp ? "up" : "dn"}">${nUp ? "▲" : "▼"} ${Math.round((nUp ? R.pNext : 1 - R.pNext) * 100)}%</b><small>±$${n0(R.s1)}</small>`;
   const nn = q(".ncn"); if (nn.innerHTML !== nx) nn.innerHTML = nx;
 }
+const ncSkel = () => `<div class="ncg">${[0, 1].map(() => `<div class="ncc skel"><i style="width:40%;height:12px"></i><i class="c"></i><i style="height:8px"></i><i style="width:70%;height:10px"></i><i style="height:22px"></i></div>`).join("")}</div>`;
 function ncA(c, a) { // colour + alpha for canvas, whatever form the theme gives
   c = String(c).trim(); let m = /^#([0-9a-f]{3})$/i.exec(c); if (m) c = "#" + m[1].split("").map((x) => x + x).join("");
   if (/^#[0-9a-f]{6}$/i.test(c)) return c + Math.round(a * 255).toString(16).padStart(2, "0");
@@ -365,7 +385,7 @@ function ncKalHTML(R15) {
       out.push(`<div class="nkmeter"><div class="nkml"><span>Kalshi Yes</span><b>${hasB ? `${ncCt(m.yb)}–${ncCt(m.ya)}` : ncCt(m.last)}</b></div><div class="nkml r"><span>Model fair</span><b class="${fair >= 0.5 ? "up" : "dn"}">${ncCt(fair)}</b></div>
         <div class="nkmt">${hasB ? `<i class="ba" style="left:${x(m.yb)};width:calc(${x(m.ya)} - ${x(m.yb)})"></i>` : ""}<i class="fa ${fair >= 0.5 ? "u" : "d"}" style="left:${x(fair)}"></i><em style="left:25%"></em><em style="left:50%"></em><em style="left:75%"></em></div>
         <div class="nkms"><span>0¢</span><span>50¢</span><span>100¢</span></div></div>`);
-      out.push(`<div class="nkm"><div><i>Window</i><b>${ncTime(m.close - 900).replace(/\s?[AP]M$/i, "")}–${ncTime(m.close)}</b><small>${esc(m.tk)}</small></div><div><i>Target</i><b>${ok(m.K) ? n0(m.K) : "–"}</b><small>BRTI 60s average</small></div><div><i>Volume</i><b>${ok(m.vol) ? kfmt(m.vol) : "–"}</b><small>contracts · last ${ncCt(m.last)}</small></div><div><i>Fee at the ask</i><b>${ok(m.ya) ? `${(ncFee(m.ya) * 100).toFixed(2)}¢` : "–"}</b><small>per contract</small></div></div>`);
+      out.push(`<div class="nkm"><div><i>Window</i><b>${ncTime(m.close - 900).replace(/\s?[AP]M$/i, "")}–${ncTime(m.close)}</b><small>${esc(m.tk)}</small></div><div><i>Target</i><b>${ok(m.K) ? n0(m.K) : "–"}</b><small>BRTI 60s average</small></div><div><i>Volume</i><b>${ok(m.vol) ? kfmt(m.vol) : "–"}</b><small>contracts · last ${ncCt(m.last)}</small></div><div><i>Move size priced in</i><b>${ok(R15.impl) ? `±$${n0(R15.impl)}` : "–"}</b><small>Kalshi · model ±$${n0(R15.s1)} per 15m</small></div><div><i>Fee at the ask</i><b>${ok(m.ya) ? `${(ncFee(m.ya) * 100).toFixed(2)}¢` : "–"}</b><small>per contract</small></div></div>`);
     } else out.push(`<div class="unavail">No open 15-minute window right now (Kalshi pauses some early mornings).</div>`);
   }
   if (H && H.length) {
@@ -407,9 +427,9 @@ function drawNext() {
   const ids = ["nc1", "nc5", "nc15", "ncKal"], s = ids.map(status), worst = s.every((x) => x === "ok") ? "ok" : s.some((x) => x === "down" || x === "blocked") ? "stale" : s.includes("wait") ? "wait" : "ok";
   $("#ncSt").className = "st " + worst; $("#ncSt").textContent = { ok: "live", stale: "partial", wait: "loading" }[worst];
   const ks = status("ncKal"); $("#ncKalSt").className = "st " + ks; $("#ncKalSt").textContent = { ok: "live", stale: "stale", down: "down", blocked: "blocked", wait: "loading", off: "off" }[ks] || ks;
-  if (!R["5m"] && !R["15m"]) { if (!hero.querySelector(".unavail")) hero.innerHTML = `<div class="unavail">Waiting for a live price and candles…</div>`; }
+  if (!R["5m"] && !R["15m"]) { if (!hero.querySelector(".skel")) hero.innerHTML = ncSkel(); }
   else {
-    if (!hero.querySelector(".ncg")) hero.innerHTML = `<div class="ncg">${ncCardShell("15m")}${ncCardShell("5m")}</div>`;
+    if (!hero.querySelector(".ncc:not(.skel)")) hero.innerHTML = `<div class="ncg">${ncCardShell("15m")}${ncCardShell("5m")}</div>`;
     ["5m", "15m"].forEach((tf) => { const el = hero.querySelector(`.ncc[data-nctf="${tf}"]`); if (R[tf]) ncCardUpd(el, R[tf]); });
   }
   const A = R[NC.tf] || R["15m"] || R["5m"];
