@@ -241,107 +241,164 @@ function ncTrack(R, nowS) { // remember the "next candle" call from a window's l
 }
 
 /* ---------- drawing ---------- */
-const ncRing = (f) => `<svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8.5" fill="none" style="stroke:var(--weak)" stroke-width="3"/><circle cx="11" cy="11" r="8.5" fill="none" style="stroke:var(--acc)" stroke-width="3" stroke-linecap="round" stroke-dasharray="${(Math.max(0, Math.min(1, f)) * 53.4).toFixed(1)} 53.4" transform="rotate(-90 11 11)"/></svg>`;
-function ncCard(R) {
-  const W = R.W, up = W.p >= 0.5, side = up ? "up" : "dn", fav = up ? W.p : 1 - W.p, d = R.P - R.K, nUp = R.pNext >= 0.5, tfl = R.tf === "5m" ? "5 min" : "15 min";
+// Cards are built once and then updated in place, so the dial and the countdown can move smoothly
+function ncCardShell(tf) {
+  return `<div class="ncc" data-nctf="${tf}" role="button" tabindex="0" aria-pressed="false">
+    <div class="nch"><b>${tf === "5m" ? "5 min" : "15 min"}</b><span class="nctag" hidden>Kalshi</span><span class="ncsel">on chart</span></div>
+    <div class="ncdial"><svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="nd-tt" cx="60" cy="60" r="56.5"/><circle class="nd-t" cx="60" cy="60" r="56.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 60 60)"/>
+      <circle class="nd-dn" cx="60" cy="60" r="45"/><circle class="nd-up" cx="60" cy="60" r="45" pathLength="100" stroke-dasharray="50 100" transform="rotate(-90 60 60)"/>
+      <line class="nd-mid" x1="60" y1="99" x2="60" y2="111"/><g class="nd-kg"><circle class="nd-k" cx="60" cy="15" r="5"/></g></svg>
+      <div class="ncdc"><span class="ncdl">–</span><b class="ncdp">–</b><span class="ncdt">–</span></div></div>
+    <div class="nctrk" title="Where price sits against the target, scaled by how much the settlement average can still move"><i class="band"></i><i class="tgt"></i><i class="dot"></i></div>
+    <div class="ncs"><span>Target <b class="v-k">–</b></span><b class="v-d">–</b></div>
+    <div class="nck"></div>
+    <div class="ncn"></div>
+  </div>`;
+}
+const ncGhost = (up) => `<svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><line x1="6" y1="1" x2="6" y2="17" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2"/><rect x="2" y="${up ? 4 : 6}" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity=".3" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 1.5"/></svg>`;
+function ncCardUpd(el, R) {
+  const W = R.W, up = W.p >= 0.5, fav = up ? W.p : 1 - W.p, d = R.P - R.K, q = (s) => el.querySelector(s);
+  el.dataset.d = Math.abs(W.p - 0.5) < 0.03 ? "flat" : up ? "up" : "dn"; el.setAttribute("aria-pressed", NC.tf === R.tf);
+  q(".nd-t").setAttribute("stroke-dasharray", `${((1 - W.tau / R.sec) * 100).toFixed(2)} 100`);
+  q(".nd-up").setAttribute("stroke-dasharray", `${(W.p * 100).toFixed(2)} 100`);
+  q(".nd-kg").style.transform = `rotate(${(W.p * 360).toFixed(1)}deg)`;
+  q(".ncdl").textContent = up ? "▲ Up" : "▼ Down"; q(".ncdp").textContent = ncPct(fav); q(".ncdt").textContent = ncClock(W.tau) + " left";
+  // distance track: target in the middle, ±3 settlement standard deviations across
+  const span = Math.max(W.sd * 3, R.P * 0.0002), X = (p) => Math.max(0, Math.min(100, 50 + ((p - R.K) / span) * 50));
+  const b = q(".band"); b.style.left = X(W.mean - W.sd) + "%"; b.style.width = Math.max(1, X(W.mean + W.sd) - X(W.mean - W.sd)) + "%";
+  const dot = q(".dot"); dot.style.left = X(R.P) + "%"; dot.classList.toggle("edge", X(R.P) <= 0 || X(R.P) >= 100);
+  q(".v-k").textContent = n0(R.K); const vd = q(".v-d"); vd.textContent = `${d >= 0 ? "+" : "−"}$${n0(Math.abs(d))}`; vd.className = "v-d " + cls(d);
+  q(".nctag").hidden = !R.mk;
   let kal;
   if (R.mk) {
     const e = R.edge, best = e ? (e.yes >= e.no ? ["Yes", e.yes] : ["No", e.no]) : null;
-    kal = `<div class="nck"><div><span class="mut">Kalshi</span> <b class="up">Y ${ncCt(R.mk.ya)}</b> <b class="dn">N ${ncCt(R.mk.na)}</b></div>${best ? best[1] > 0.005 ? `<div class="${best[0] === "Yes" ? "up" : "dn"}"><b>${best[0]} ${sgn(best[1] * 100, 1)}¢</b> <span class="mut">vs model</span></div>` : `<div class="mut">No gap after fee</div>` : `<div class="mut">No asks right now</div>`}</div>`;
-  } else kal = `<div class="nck mut">${R.tf === "5m" ? (live("ncKal") ? "Model only<br>no Kalshi 5m listed" : "Model only") : status("ncKal") === "wait" ? "Loading Kalshi…" : "Model only<br>Kalshi not answering"}</div>`;
-  return `<button class="ncc" data-d="${side}" data-nctf="${R.tf}" aria-pressed="${NC.tf === R.tf}">
-    <div class="nch"><span>${tfl}</span>${R.tf === "15m" && R.mk ? `<span class="nctag">K</span>` : ""}<span class="ncring">${ncRing(1 - W.tau / R.sec)}${ncClock(W.tau)}</span></div>
-    <div class="ncl">This candle closes</div>
-    <div class="ncbig"><span>${up ? "▲ UP" : "▼ DOWN"}</span><b>${ncPct(fav)}</b></div>
-    <div class="ncbar"><i style="width:${(W.p * 100).toFixed(1)}%"></i><em></em></div>
-    <div class="ncs"><span>Target</span><b>${n0(R.K)}</b><span>Now</span><b>${n0(R.P)} <em class="${cls(d)}">${sgn(d, 0)}</em></b></div>
-    ${kal}
-    <div class="ncn"><span>Next</span><b class="${nUp ? "up" : "dn"}">${nUp ? "▲" : "▼"} ${Math.round((nUp ? R.pNext : 1 - R.pNext) * 100)}%</b><span class="mut">±${n0(R.s1)}</span></div>
-  </button>`;
+    kal = `<span class="kp y">Yes ${ncCt(R.mk.ya)}</span><span class="kp n">No ${ncCt(R.mk.na)}</span>${best && best[1] > 0.005 ? `<em class="${best[0] === "Yes" ? "up" : "dn"}">${best[0]} ${sgn(best[1] * 100, 1)}¢ vs model</em>` : `<em class="mut">${best ? "No gap after fee" : "No asks"}</em>`}`;
+  } else kal = `<em class="mut">${R.tf === "5m" ? "Model only · no Kalshi 5m" : status("ncKal") === "wait" ? "Loading Kalshi…" : "Model only · Kalshi not answering"}</em>`;
+  const kk = q(".nck"); if (kk.innerHTML !== kal) kk.innerHTML = kal;
+  const nUp = R.pNext >= 0.5, nx = `<span>Next ${R.tf}</span><b class="${nUp ? "up" : "dn"}">${nUp ? "▲" : "▼"} ${Math.round((nUp ? R.pNext : 1 - R.pNext) * 100)}%</b><small>±$${n0(R.s1)}</small>`;
+  const nn = q(".ncn"); if (nn.innerHTML !== nx) nn.innerHTML = nx;
 }
+function ncA(c, a) { // colour + alpha for canvas, whatever form the theme gives
+  c = String(c).trim(); let m = /^#([0-9a-f]{3})$/i.exec(c); if (m) c = "#" + m[1].split("").map((x) => x + x).join("");
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c + Math.round(a * 255).toString(16).padStart(2, "0");
+  m = /^rgba?\(([^)]+)\)/i.exec(c); if (m) { const v = m[1].split(/[ ,/]+/).filter(Boolean).slice(0, 3); return `rgba(${v.join(",")},${a})`; }
+  return c;
+}
+function ncRR(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function ncChart(R) {
   const cv = $("#ncCv"); if (!cv) return; const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
   const dpr = Math.min(3, window.devicePixelRatio || 1); if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const C = { up: cssv("--up"), dn: cssv("--dn"), fg: cssv("--fg"), fg2: cssv("--fg2"), fg3: cssv("--fg3"), grid: cssv("--weak"), acc: cssv("--acc"), warn: cssv("--warn"), panel: cssv("--panel") };
-  g.font = "10.5px system-ui,-apple-system,sans-serif"; g.textBaseline = "middle";
+  const C = { up: cssv("--up"), dn: cssv("--dn"), fg: cssv("--fg"), fg2: cssv("--fg2"), fg3: cssv("--fg3"), grid: cssv("--weak"), acc: cssv("--acc"), warn: cssv("--warn"), panel: cssv("--panel"), pu: cssv("--purple") };
+  const F = (w, s) => `${w} ${s}px IBM Plex Sans, system-ui, -apple-system, sans-serif`; g.textBaseline = "middle"; g.font = F(400, 10.5);
   if (!R || !R.M) { g.fillStyle = C.fg3; g.fillText("Loading candles…", 12, 20); return; }
-  const sec = R.sec, n0c = W < 500 ? 24 : 40, hist = R.M.k.filter((x) => x.t < R.t0).slice(-n0c).map((x) => ({ ...x, o: x.o + R.sp, h: x.h + R.sp, l: x.l + R.sp, c: x.c + R.sp }));
+  const sec = R.sec, nC = W < 500 ? 26 : 44, hist = R.M.k.filter((x) => x.t < R.t0).slice(-nC).map((x) => ({ ...x, o: x.o + R.sp, h: x.h + R.sp, l: x.l + R.sp, c: x.c + R.sp }));
   const f = R.form ? { ...R.form, o: R.form.o + R.sp, h: Math.max(R.form.h + R.sp, R.P), l: Math.min(R.form.l + R.sp, R.P), c: R.P } : null, b = f ? hist.concat([f]) : hist;
-  const padR = 62, padT = 22, padB = 18, slots = b.length + 3.2, cw = (W - padR) / slots, X = (i) => (i + 0.5) * cw, iF = b.length - 1, iN = b.length + 0.9;
+  const padR = 64, padT = 30, padB = 24, slots = b.length + 3.4, cw = (W - padR) / slots, X = (i) => (i + 0.5) * cw, iF = b.length - 1, iN = b.length + 1.1;
   const zUp = ncInv(R.pNext), c68 = [R.P + (zUp - 1) * R.s1, R.P + (zUp + 1) * R.s1], c95 = [R.P + (zUp - 1.96) * R.s1, R.P + (zUp + 1.96) * R.s1];
-  let lo = Math.min(...b.map((x) => x.l), R.K, c95[0]), hi = Math.max(...b.map((x) => x.h), R.K, c95[1]); const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
-  const Y = (p) => padT + ((hi - p) / (hi - lo)) * (H - padT - padB);
-  // grid
-  const stp = [10, 25, 50, 100, 250, 500, 1000, 2500].find((s) => (hi - lo) / s <= 6) || 5000; g.strokeStyle = C.grid; g.lineWidth = 1; g.fillStyle = C.fg3; g.textAlign = "left";
-  for (let p = Math.ceil(lo / stp) * stp; p < hi; p += stp) { const y = Math.round(Y(p)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W - padR, y); g.stroke(); g.fillText(n0(p), W - padR + 6, y); }
-  // live window band + time-left fill
-  if (f) { const x0 = X(iF) - cw / 2, fr = 1 - R.W.tau / sec; g.fillStyle = C.acc; g.globalAlpha = 0.07; g.fillRect(x0, padT - 14, cw, H - padT - padB + 14); g.globalAlpha = 0.5; g.fillRect(x0, H - padB + 3, cw * fr, 3); g.globalAlpha = 1;
-    g.fillStyle = C.fg3; g.textAlign = "center"; g.fillText("now", X(iF), padT - 8); }
-  // next-candle slot + cone
-  const col = R.pNext >= 0.5 ? C.up : C.dn, xa = f ? X(iF) : X(iF) + cw / 2, xb = X(iN);
-  g.fillStyle = col; g.globalAlpha = 0.08; g.beginPath(); g.moveTo(xa, Y(R.P)); g.lineTo(xb + cw * 0.45, Y(c95[1])); g.lineTo(xb + cw * 0.45, Y(c95[0])); g.closePath(); g.fill();
-  g.globalAlpha = 0.16; g.beginPath(); g.moveTo(xa, Y(R.P)); g.lineTo(xb + cw * 0.45, Y(c68[1])); g.lineTo(xb + cw * 0.45, Y(c68[0])); g.closePath(); g.fill(); g.globalAlpha = 1;
-  // ghost candle: body to the median close, wicks to the 68% range
-  const bw = Math.max(3, cw * 0.9), yb1 = Y(Math.max(R.P, R.med)), yb2 = Y(Math.min(R.P, R.med));
-  g.strokeStyle = col; g.lineWidth = 1.2; g.setLineDash([3, 2]); g.beginPath(); g.moveTo(Math.round(xb) + 0.5, Y(c68[1])); g.lineTo(Math.round(xb) + 0.5, Y(c68[0])); g.stroke();
-  g.fillStyle = col; g.globalAlpha = 0.25; g.fillRect(xb - bw / 2, yb1, bw, Math.max(2, yb2 - yb1)); g.globalAlpha = 1; g.strokeRect(xb - bw / 2, yb1, bw, Math.max(2, yb2 - yb1)); g.setLineDash([]);
-  g.font = "700 11.5px system-ui,-apple-system,sans-serif"; g.fillStyle = col; g.textAlign = "center"; const lbl = `${R.pNext >= 0.5 ? "▲" : "▼"} ${Math.round((R.pNext >= 0.5 ? R.pNext : 1 - R.pNext) * 100)}%`, lx = Math.min(W - padR - 22, xb);
-  g.fillText(lbl, lx, Math.max(padT - 8, Y(c95[1]) - 10)); g.font = "10.5px system-ui,-apple-system,sans-serif"; g.fillStyle = C.fg3; g.fillText("next", lx, H - padB + 11);
+  let lo = Math.min(...b.map((x) => x.l), R.K, c95[0]), hi = Math.max(...b.map((x) => x.h), R.K, c95[1]); const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
+  const Y = (p) => padT + ((hi - p) / (hi - lo)) * (H - padT - padB), yBot = H - padB;
+  // grid + time labels
+  const stp = [10, 25, 50, 100, 250, 500, 1000, 2500].find((s) => (hi - lo) / s <= 5) || 5000; g.lineWidth = 1; g.textAlign = "left";
+  for (let p = Math.ceil(lo / stp) * stp; p < hi; p += stp) { const y = Math.round(Y(p)) + 0.5; g.strokeStyle = C.grid; g.beginPath(); g.moveTo(0, y); g.lineTo(W - padR, y); g.stroke(); if (Math.abs(y - Y(R.P)) > 13 && Math.abs(y - Y(R.K)) > 13) { g.fillStyle = C.fg3; g.fillText(n0(p), W - padR + 8, y); } }
+  g.textAlign = "center"; g.fillStyle = C.fg3; const every = Math.max(1, Math.round(70 / cw));
+  b.forEach((x, i) => { if ((b.length - 1 - i) % every === 0 && i !== iF) g.fillText(ncTime(x.t).replace(/\s?[AP]M$/i, ""), X(i), yBot + 13); });
+  // live column: soft glow + countdown pill
+  if (f) {
+    const x0 = X(iF) - cw * 0.75, gw = cw * 1.5, gr = g.createLinearGradient(0, padT, 0, yBot); gr.addColorStop(0, ncA(C.acc, 0)); gr.addColorStop(0.5, ncA(C.acc, 0.14)); gr.addColorStop(1, ncA(C.acc, 0));
+    g.fillStyle = gr; g.fillRect(x0, padT, gw, yBot - padT);
+    const fr = 1 - R.W.tau / sec; g.fillStyle = C.grid; g.fillRect(x0, yBot - 2, gw, 3); g.fillStyle = C.acc; g.fillRect(x0, yBot - 2, gw * fr, 3);
+    g.font = F(600, 10.5); const tt = ncClock(R.W.tau), tw = g.measureText(tt).width + 12, px = Math.max(tw / 2, Math.min(X(iF), W - padR - tw / 2));
+    g.fillStyle = C.acc; g.globalAlpha = 0.18; ncRR(g, px - tw / 2, 6, tw, 17, 8.5); g.fill(); g.globalAlpha = 1; g.fillStyle = C.acc; g.fillText(tt, px, 14.5);
+  }
+  // cone toward the next candle
+  const col = R.pNext >= 0.5 ? C.up : C.dn, xa = f ? X(iF) + cw * 0.3 : X(iF) + cw / 2, xb = X(iN), xe = xb + cw * 0.9, cone = (a, b2, al) => { const gg = g.createLinearGradient(xa, 0, xe, 0); gg.addColorStop(0, ncA(col, 0)); gg.addColorStop(1, ncA(col, al)); g.fillStyle = gg; g.beginPath(); g.moveTo(xa, Y(R.P)); g.lineTo(xe, Y(b2)); g.lineTo(xe, Y(a)); g.closePath(); g.fill(); };
+  cone(c95[0], c95[1], 0.11); cone(c68[0], c68[1], 0.2);
+  // target line: faint across, solid through the live window
+  const yK = Math.round(Y(R.K)) + 0.5; g.strokeStyle = C.warn; g.globalAlpha = 0.35; g.setLineDash([2, 4]); g.beginPath(); g.moveTo(0, yK); g.lineTo(W - padR, yK); g.stroke(); g.globalAlpha = 1;
+  g.setLineDash([6, 4]); g.lineWidth = 1.4; g.beginPath(); g.moveTo(f ? X(iF) - cw * 0.75 : 0, yK); g.lineTo(W - padR, yK); g.stroke(); g.setLineDash([]); g.lineWidth = 1;
   // candles
-  b.forEach((x, i) => { const cx = X(i), cc = x.c >= x.o ? C.up : C.dn, w2 = Math.max(1, cw * 0.62); g.strokeStyle = cc; g.fillStyle = cc; g.lineWidth = 1; g.globalAlpha = i === iF ? 1 : 0.85;
-    g.beginPath(); g.moveTo(Math.round(cx) + 0.5, Y(x.h)); g.lineTo(Math.round(cx) + 0.5, Y(x.l)); g.stroke(); const y1 = Y(Math.max(x.o, x.c)), y2 = Y(Math.min(x.o, x.c)); g.fillRect(cx - w2 / 2, y1, w2, Math.max(1, y2 - y1)); g.globalAlpha = 1; });
-  // where this window's 60s settlement average is likely to land (68%)
-  if (f) { const xm = X(iF) + cw * 0.5 + 3, y1 = Y(R.W.mean + R.W.sd), y2 = Y(R.W.mean - R.W.sd); g.strokeStyle = C.acc; g.lineWidth = 2; g.beginPath(); g.moveTo(xm, y1); g.lineTo(xm, y2); g.moveTo(xm - 3, y1); g.lineTo(xm + 3, y1); g.moveTo(xm - 3, y2); g.lineTo(xm + 3, y2); g.stroke(); }
-  // target + price lines, scale tags
-  const tags = [], line = (p, c, dash, lab) => { const y = Math.round(Y(p)) + 0.5; g.strokeStyle = c; g.lineWidth = 1; g.setLineDash(dash); g.beginPath(); g.moveTo(f ? X(iF) - cw / 2 : 0, y); g.lineTo(W - padR, y); g.stroke(); g.setLineDash([]); tags.push({ y, c, txt: n0(p), lab }); };
-  { const y = Math.round(Y(R.K)) + 0.5; g.strokeStyle = C.warn; g.globalAlpha = 0.3; g.setLineDash([2, 4]); g.beginPath(); g.moveTo(0, y); g.lineTo(W - padR, y); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
-  line(R.K, C.warn, [5, 4], "target"); line(R.P, C.acc, [2, 2], "");
-  const yt = tags[0].y; g.fillStyle = C.warn; g.textAlign = "left"; g.font = "600 10.5px system-ui,-apple-system,sans-serif"; g.fillText(R.mk ? "Kalshi target" : "target (est.)", 4, yt + (Math.abs(yt - tags[1].y) < 14 ? (yt < tags[1].y ? -8 : 8) : -8)); g.font = "10.5px system-ui,-apple-system,sans-serif";
-  if (Math.abs(tags[0].y - tags[1].y) < 16) tags[0].y += tags[0].y <= tags[1].y ? -16 : 16;
-  tags.forEach((t) => { g.fillStyle = t.c; g.fillRect(W - padR + 1, t.y - 8, padR - 2, 16); g.fillStyle = C.panel; g.textAlign = "left"; g.font = "600 10.5px system-ui,-apple-system,sans-serif"; g.fillText(t.txt, W - padR + 6, t.y); });
+  b.forEach((x, i) => { const cx = X(i), cc = x.c >= x.o ? C.up : C.dn, w2 = Math.max(1.5, cw * 0.64), live = i === iF && f; g.strokeStyle = cc; g.fillStyle = cc; g.globalAlpha = live ? 1 : 0.4 + 0.6 * (i / b.length);
+    if (live) { g.shadowColor = cc; g.shadowBlur = 12; }
+    g.beginPath(); g.moveTo(Math.round(cx) + 0.5, Y(x.h)); g.lineTo(Math.round(cx) + 0.5, Y(x.l)); g.stroke(); const y1 = Y(Math.max(x.o, x.c)), y2 = Y(Math.min(x.o, x.c)); ncRR(g, cx - w2 / 2, y1, w2, Math.max(1.5, y2 - y1), Math.min(2, w2 / 3)); g.fill();
+    g.shadowBlur = 0; g.globalAlpha = 1; });
+  // ghost next candle
+  const bw = Math.max(4, cw * 0.95), yb1 = Y(Math.max(R.P, R.med)), yb2 = Y(Math.min(R.P, R.med));
+  g.shadowColor = col; g.shadowBlur = 14; g.strokeStyle = col; g.lineWidth = 1.4; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(Math.round(xb) + 0.5, Y(c68[1])); g.lineTo(Math.round(xb) + 0.5, Y(c68[0])); g.stroke();
+  g.fillStyle = col; g.globalAlpha = 0.28; ncRR(g, xb - bw / 2, yb1, bw, Math.max(3, yb2 - yb1), 2.5); g.fill(); g.globalAlpha = 1; g.stroke(); g.setLineDash([]); g.shadowBlur = 0;
+  // where this window's 60 s settlement average should land (68%)
+  if (f) { const xm = X(iF) + cw * 0.62 + 2, y1 = Y(R.W.mean + R.W.sd), y2 = Y(R.W.mean - R.W.sd); g.strokeStyle = C.acc; g.lineWidth = 2; g.lineCap = "round"; g.beginPath(); g.moveTo(xm, y1); g.lineTo(xm, y2); g.moveTo(xm - 3, y1); g.lineTo(xm + 3, y1); g.moveTo(xm - 3, y2); g.lineTo(xm + 3, y2); g.stroke(); g.lineCap = "butt"; g.lineWidth = 1; }
+  // next-candle odds pill
+  g.font = F(700, 12); const lbl = `${R.pNext >= 0.5 ? "▲" : "▼"} ${Math.round((R.pNext >= 0.5 ? R.pNext : 1 - R.pNext) * 100)}%`, lw = g.measureText(lbl).width + 14, lx = Math.min(W - padR - lw / 2 - 2, xb), ly = Math.max(padT - 6, Math.min(Y(c95[1]) - 4, yBot - 30));
+  g.fillStyle = col; g.globalAlpha = 0.2; ncRR(g, lx - lw / 2, ly - 9, lw, 18, 9); g.fill(); g.globalAlpha = 1; g.fillStyle = col; g.fillText(lbl, lx, ly + 0.5);
+  g.font = F(500, 10.5); g.fillStyle = C.fg3; g.fillText("next", Math.min(W - padR - 14, xb), yBot + 13);
+  // price line
+  const yP = Math.round(Y(R.P)) + 0.5; g.strokeStyle = C.acc; g.globalAlpha = 0.7; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(0, yP); g.lineTo(W - padR, yP); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  // left pill for the target
+  g.font = F(600, 10.5); g.textAlign = "left"; const tl = `${R.mk ? "Kalshi target" : "Target (est.)"} ${n0(R.K)}`, tlw = g.measureText(tl).width + 14, tly = Math.abs(yK - yP) < 14 ? yK + (yK > yP ? 12 : -12) : yK;
+  g.fillStyle = C.panel; g.globalAlpha = 0.85; ncRR(g, 4, tly - 9, tlw, 18, 9); g.fill(); g.globalAlpha = 1; g.strokeStyle = C.warn; ncRR(g, 4.5, tly - 8.5, tlw - 1, 17, 8.5); g.stroke(); g.fillStyle = C.warn; g.fillText(tl, 11, tly + 0.5);
+  // price-scale tags
+  const tags = [{ y: yP, c: C.acc, t: n0(R.P) }, { y: yK, c: C.warn, t: n0(R.K) }]; if (Math.abs(tags[0].y - tags[1].y) < 19) tags[1].y += tags[1].y <= tags[0].y ? -19 : 19;
+  g.font = F(700, 10.5); tags.forEach((t) => { g.fillStyle = t.c; ncRR(g, W - padR + 3, t.y - 9, padR - 5, 18, 5); g.fill(); g.fillStyle = C.panel; g.fillText(t.t, W - padR + 9, t.y + 0.5); });
 }
 function ncWhy(R) {
   if (!R) return `<div class="unavail">Waiting for prices…</div>`;
-  const pp = (z0, z1) => (ncSig(z1) - ncSig(z0)) * 100, row = (name, why, v, sub) => { const w = Math.min(50, Math.abs(v) * 9); return `<div class="ncf${sub ? " sub" : ""}"><div><b>${esc(name)}</b>${why ? `<small>${why}</small>` : ""}</div><div class="ncfb"><i class="${v >= 0 ? "u" : "d"}" style="${v >= 0 ? `left:50%` : `right:50%`};width:${w}%"></i></div><b class="${Math.abs(v) < 0.05 ? "mut" : v > 0 ? "up" : "dn"}">${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}</b></div>`; };
-  const out = [`<div class="ncf hd"><div>Read</div><div style="text-align:center">down · up</div><div style="text-align:right">pts</div></div>`];
-  if (R.M) {
-    out.push(row(`Candle model (backtested)`, `${NC_FN.length} features on ${R.M.k.length} candles · weighted ${Math.round(R.M.shrink * 100)}% by how it tested`, pp(0, R.zNext)));
-    R.drivers.slice(0, 3).filter((d) => Math.abs(d.z) > 0.004).forEach((d) => out.push(row(d.name, "", d.z * 25, true)));
-  } else out.push(row("Candle model", "Loading history…", 0));
-  R.tilts.forEach((t) => out.push(row(t.name, esc(t.why), pp(R.zNext + R.tz - t.z, R.zNext + R.tz))));
-  out.push(`<div class="nctot"><span>Next ${R.tf} candle</span><b class="${R.pNext >= 0.5 ? "up" : "dn"}">${(R.pNext * 100).toFixed(1)}% up</b></div>`);
-  return out.join("");
+  const pp = (z0, z1) => (ncSig(z1) - ncSig(z0)) * 100, rows = [];
+  if (R.M) rows.push({ name: "Candle model", why: `Backtested on ${R.M.k.length} candles · counts ${Math.round(R.M.shrink * 100)}%`, v: pp(0, R.zNext), subs: R.drivers.slice(0, 3).filter((d) => Math.abs(d.z) > 0.004).map((d) => ({ name: d.name, v: d.z * 25 })) });
+  else rows.push({ name: "Candle model", why: "Loading history…", v: 0, subs: [] });
+  R.tilts.forEach((t) => rows.push({ name: t.name, why: t.why, v: pp(R.zNext + R.tz - t.z, R.zNext + R.tz), subs: [] }));
+  const pos = rows.reduce((a, r) => a + Math.max(0, r.v), 0), neg = rows.reduce((a, r) => a + Math.min(0, r.v), 0), tot = pos - neg || 1, pU = R.pNext * 100;
+  const bar = (v) => `<div class="ncfb"><i class="${v >= 0 ? "u" : "d"}" style="${v >= 0 ? "left" : "right"}:50%;width:${Math.min(50, Math.abs(v) * 9)}%"></i></div>`;
+  const row = (r, sub) => `<div class="ncf${sub ? " sub" : ""}"><div><b>${esc(r.name)}</b>${r.why ? `<small>${esc(r.why)}</small>` : ""}</div>${bar(r.v)}<b class="${Math.abs(r.v) < 0.05 ? "mut" : r.v > 0 ? "up" : "dn"}">${r.v >= 0 ? "+" : "−"}${Math.abs(r.v).toFixed(1)}</b></div>`;
+  return `<div class="nctug"><div class="nctl"><span class="dn">Sellers <b>${neg.toFixed(1)}</b></span><b class="${pU >= 50 ? "up" : "dn"}">${pU.toFixed(1)}% up</b><span class="up">Buyers <b>+${pos.toFixed(1)}</b></span></div>
+    <div class="nctb"><i class="d" style="width:${((-neg / tot) * 100).toFixed(1)}%"></i><i class="u" style="width:${((pos / tot) * 100).toFixed(1)}%"></i></div></div>
+    ${rows.map((r) => row(r) + r.subs.map((s) => row(s, true)).join("")).join("")}`;
 }
-function ncKalHTML(R15, nowS) {
+function ncKalHTML(R15) {
   const out = [], K = live("ncKal") ? D.ncKal : null, H = live("ncKalH") ? D.ncKalH.s : null;
-  if (!K) out.push(`<div class="unavail">${status("ncKal") === "wait" ? "Loading Kalshi…" : `Kalshi didn't answer (${esc(SRC.ncKal.st.err || "no data")}). Odds above are the model alone.`}</div>`);
+  if (!K) out.push(`<div class="unavail">${status("ncKal") === "wait" ? "Loading Kalshi…" : `Kalshi didn't answer (${esc(SRC.ncKal.st.err || "no data")}). The odds above are the model alone.`}</div>`);
   else {
     const m = R15 && R15.mk;
-    if (m) out.push(`<div class="nkm"><div><i>Window</i><b>${ncTime(m.close - 900)}–${ncTime(m.close)}</b><small>${esc(m.tk)}</small></div><div><i>Target</i><b>${ok(m.K) ? n0(m.K) : "–"}</b><small>BRTI 60s avg</small></div><div><i>Yes bid / ask</i><b>${ncCt(m.yb)} / ${ncCt(m.ya)}</b><small>last ${ncCt(m.last)}</small></div><div><i>Model fair</i><b class="${R15.W.p >= 0.5 ? "up" : "dn"}">${ncCt(R15.W.p)}</b><small>Yes</small></div><div><i>Volume</i><b>${ok(m.vol) ? kfmt(m.vol) : "–"}</b><small>contracts</small></div><div><i>Fee at ask</i><b>${ok(m.ya) ? `${(ncFee(m.ya) * 100).toFixed(2)}¢` : "–"}</b><small>0.07×p×(1−p)</small></div></div>`);
-    else out.push(`<div class="unavail">No open 15-minute window right now (Kalshi pauses for maintenance some early mornings).</div>`);
+    if (m) {
+      const fair = R15.W.p, x = (v) => `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%`, hasB = ok(m.yb) && ok(m.ya) && m.ya > 0;
+      out.push(`<div class="nkmeter"><div class="nkml"><span>Kalshi Yes</span><b>${hasB ? `${ncCt(m.yb)}–${ncCt(m.ya)}` : ncCt(m.last)}</b></div><div class="nkml r"><span>Model fair</span><b class="${fair >= 0.5 ? "up" : "dn"}">${ncCt(fair)}</b></div>
+        <div class="nkmt">${hasB ? `<i class="ba" style="left:${x(m.yb)};width:calc(${x(m.ya)} - ${x(m.yb)})"></i>` : ""}<i class="fa ${fair >= 0.5 ? "u" : "d"}" style="left:${x(fair)}"></i><em style="left:25%"></em><em style="left:50%"></em><em style="left:75%"></em></div>
+        <div class="nkms"><span>0¢</span><span>50¢</span><span>100¢</span></div></div>`);
+      out.push(`<div class="nkm"><div><i>Window</i><b>${ncTime(m.close - 900).replace(/\s?[AP]M$/i, "")}–${ncTime(m.close)}</b><small>${esc(m.tk)}</small></div><div><i>Target</i><b>${ok(m.K) ? n0(m.K) : "–"}</b><small>BRTI 60s average</small></div><div><i>Volume</i><b>${ok(m.vol) ? kfmt(m.vol) : "–"}</b><small>contracts · last ${ncCt(m.last)}</small></div><div><i>Fee at the ask</i><b>${ok(m.ya) ? `${(ncFee(m.ya) * 100).toFixed(2)}¢` : "–"}</b><small>per contract</small></div></div>`);
+    } else out.push(`<div class="unavail">No open 15-minute window right now (Kalshi pauses some early mornings).</div>`);
   }
   if (H && H.length) {
-    const L = NC.log.filter((e) => e.tf === "15m"), cells = H.slice(0, 16).reverse().map((m) => { const y = m.res === "yes", n = m.res === "no", lg = L.find((e) => e.t === m.close - 900), call = lg ? (lg.p >= 0.5) === y ? "✓" : "✗" : "";
+    const L = NC.log.filter((e) => e.tf === "15m"), ny = H.filter((m) => m.res === "yes").length, nn = H.filter((m) => m.res === "no").length;
+    const cells = H.slice(0, 16).reverse().map((m) => { const y = m.res === "yes", n = m.res === "no", lg = L.find((e) => e.t === m.close - 900), call = lg ? ((lg.p >= 0.5) === y ? "✓" : "✗") : "";
       return `<span class="${y ? "u" : n ? "d" : ""}" title="${esc(m.tk)}"><b>${y ? "▲" : n ? "▼" : "·"}</b><small>${ncTime(m.close).replace(/\s?[AP]M$/i, "")}</small>${call ? `<em>${call}</em>` : ""}</span>`; });
-    const ny = H.filter((m) => m.res === "yes").length, nn = H.filter((m) => m.res === "no").length;
-    out.push(`<div class="nkh">Last ${H.length} settled windows: <b class="up">${ny} up</b> · <b class="dn">${nn} down</b></div><div class="nkst">${cells.join("")}</div>`);
+    out.push(`<div class="nkh"><span>Last ${H.length} windows</span><span><b class="up">${ny} up</b> <b class="dn">${nn} down</b></span></div><div class="nkst">${cells.join("")}</div>`);
   }
   return out.join("");
 }
+function ncCalSVG(M) { // model said (x) vs how often it went up (y), dots sized by count; the dashed diagonal = perfectly calibrated
+  const C = chartColors(), W = 320, H = 104, pl = 34, pr = 10, pt = 8, pb = 22, lo = 0.4, hi = 0.6, X = (v) => pl + ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (W - pl - pr), Yy = (v) => pt + (1 - (Math.max(0.3, Math.min(0.7, v)) - 0.3) / 0.4) * (H - pt - pb);
+  const pts = M.bins.filter((b) => b.n >= 5).map((b) => `<circle cx="${X(b.p).toFixed(1)}" cy="${Yy(b.y).toFixed(1)}" r="${(3 + Math.sqrt(b.n) / 3.2).toFixed(1)}" fill="${b.y >= 0.5 ? C.up : C.dn}" fill-opacity=".8" stroke="${C.panel}" stroke-width="1.5"/>`).join("");
+  const t = (x, y, s, a = "middle") => `<text x="${x}" y="${y}" fill="${C.fg3}" font-size="10" text-anchor="${a}">${s}</text>`;
+  return `<div class="nccalw"><div class="ncsub2">Does it mean what it says? Model's odds vs how often price went up</div><svg class="nccal" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <rect x="${pl}" y="${pt}" width="${W - pl - pr}" height="${H - pt - pb}" rx="6" fill="${C.fg}" fill-opacity=".03"/>
+    <line x1="${pl}" x2="${W - pr}" y1="${Yy(0.5)}" y2="${Yy(0.5)}" stroke="${C.grid}"/><line y1="${pt}" y2="${H - pb}" x1="${X(0.5)}" x2="${X(0.5)}" stroke="${C.grid}"/>
+    <line x1="${X(lo)}" y1="${Yy(0.4)}" x2="${X(hi)}" y2="${Yy(0.6)}" stroke="${C.fg3}" stroke-dasharray="3 3"/>${pts}
+    ${t(pl - 5, Yy(0.65) + 3, "65%", "end")}${t(pl - 5, Yy(0.5) + 3, "50%", "end")}${t(pl - 5, Yy(0.35) + 3, "35%", "end")}${t(X(0.42), H - 7, "42%")}${t(X(0.5), H - 7, "50%")}${t(X(0.58), H - 7, "58%")}</svg></div>`;
+}
+const ncGauge = (v, lab, good) => { const f = Math.max(0, Math.min(1, (v - 0.4) / 0.2)), c = good ? "var(--up)" : v < 0.5 ? "var(--dn)" : "var(--acc)";
+  return `<div class="ncgau"><svg viewBox="0 0 64 40" aria-hidden="true"><path d="M6 36a26 26 0 0 1 52 0" class="g0" pathLength="100"/><path d="M6 36a26 26 0 0 1 52 0" class="g1" pathLength="100" style="stroke:${c};stroke-dasharray:${(f * 100).toFixed(1)} 100"/><line x1="32" y1="4" x2="32" y2="10" class="g2"/></svg><b>${Math.round(v * 100)}%</b><small>${lab}</small></div>`; };
 function ncTrustHTML(nowS) {
   const blk = (tf) => {
-    const M = NC.model[tf]; if (!M) return `<div class="nct"><b>${tf}</b><div class="unavail">Loading history…</div></div>`;
-    const S = M.stats, st = (s) => (S.st[s][1] ? `${Math.round((S.st[s][0] / S.st[s][1]) * 100)}%` : "–"), L = NC.log.filter((e) => e.tf === tf && e.y != null), lh = L.filter((e) => (e.p >= 0.5) === (e.y === 1)).length;
-    const br = L.length ? L.reduce((a, e) => a + (e.p - e.y) ** 2, 0) / L.length : null, hf = S.hour[new Date(nowS * 1000).getUTCHours()];
-    const bins = M.bins.filter((x) => x.n).map((x) => `<div class="ncbin"><span>${x.l}</span><i style="--w:${Math.round(x.y * 100)}%"></i><b>${Math.round(x.y * 100)}%</b><small>n ${x.n}</small></div>`).join("");
-    const sk = M.skill * 100;
-    return `<div class="nct"><div class="ncth"><b>${tf} candles</b><span class="mut">${nd(M.days, 1)} days · ${M.k.length} candles</span></div>
-      <div class="nkm"><div><i>Hit rate, unseen</i><b class="${M.hit >= 0.52 ? "up" : M.hit < 0.5 ? "dn" : ""}">${Math.round(M.hit * 100)}%</b><small>${M.nT} newest candles</small></div><div><i>Vs coin flip</i><b class="${sk > 0.3 ? "up" : sk < 0 ? "dn" : "mut"}">${sk >= 0 ? "+" : ""}${sk.toFixed(1)}%</b><small>Brier skill</small></div><div><i>Strong calls</i><b>${ok(M.confHit) ? `${Math.round(M.confHit * 100)}%` : "–"}</b><small>${M.confN} at 54%+ or 46%−</small></div><div><i>This device</i><b>${L.length ? `${Math.round((lh / L.length) * 100)}%` : "–"}</b><small>${L.length ? `${lh}/${L.length} · Brier ${br.toFixed(3)}` : "scored as candles close"}</small></div></div>
-      <div class="ncsub">Model said → actually went up (newest ${M.nT})</div>${bins}
-      <div class="ncsub">Base rates</div><div class="ncbr"><span>Up candles <b>${Math.round(S.up * 100)}%</b></span><span>Same colour again after 1 <b>${st(1)}</b> · 2 <b>${st(2)}</b> · 3+ <b>${st(3)}</b></span><span>After a 2σ candle, same colour <b>${S.big[1] ? `${Math.round((S.big[0] / S.big[1]) * 100)}%` : "–"}</b> <small>(n ${S.big[1]})</small></span><span>This hour moves <b>${nd(hf, 2)}×</b> the average hour</span></div></div>`;
+    const M = NC.model[tf]; if (!M) return `<div class="nct"><div class="ncth"><b>${tf} candles</b></div><div class="unavail">Loading history…</div></div>`;
+    const S = M.stats, st = (s) => (S.st[s][1] ? `${Math.round((S.st[s][0] / S.st[s][1]) * 100)}%` : "–"), L = NC.log.filter((e) => e.tf === tf && e.y != null), lh = L.filter((e) => (e.p >= 0.5) === (e.y === 1)).length, hf = S.hour[new Date(nowS * 1000).getUTCHours()], sk = M.skill * 100;
+    const verdict = sk > 0.5 ? ["up", "Has had a small, real edge lately"] : sk > 0 ? ["acc", "About a coin flip, slightly better"] : ["mut", "No edge lately, so it's mostly switched off"];
+    return `<div class="nct"><div class="ncth"><b>${tf} candles</b><span class="mut">last ${nd(M.days, 1)} days</span></div>
+      <div class="ncver ${verdict[0]}">${verdict[1]}</div>
+      <div class="ncgr">${ncGauge(M.hit, `right on ${M.nT} unseen`, M.hit >= 0.53)}${ok(M.confHit) ? ncGauge(M.confHit, `${M.confN} stronger calls`, M.confHit >= 0.55) : ""}${L.length >= 5 ? ncGauge(lh / L.length, `${lh}/${L.length} on this phone`, lh / L.length >= 0.55) : `<div class="ncgau"><b class="mut" style="margin:10px 0 4px">–</b><small>on this phone, once a few windows close</small></div>`}${ncCalSVG(M)}</div>
+      <div class="ncbr"><span>Up candles<b>${Math.round(S.up * 100)}%</b></span><span>Same colour again after 1 · 2 · 3+<b>${st(1)} · ${st(2)} · ${st(3)}</b></span><span>Same colour after a big candle<b>${S.big[1] ? `${Math.round((S.big[0] / S.big[1]) * 100)}%` : "–"}</b></span><span>This hour's movement vs normal<b>${nd(hf, 2)}×</b></span></div></div>`;
   };
-  return `<div class="nctg">${blk("5m")}${blk("15m")}</div>`;
+  return `<div class="nctg">${blk("15m")}${blk("5m")}</div>`;
 }
 function drawNext() {
   const hero = $("#ncHero"); if (!hero) return; const nowS = Date.now() / 1000;
@@ -350,18 +407,23 @@ function drawNext() {
   const ids = ["nc1", "nc5", "nc15", "ncKal"], s = ids.map(status), worst = s.every((x) => x === "ok") ? "ok" : s.some((x) => x === "down" || x === "blocked") ? "stale" : s.includes("wait") ? "wait" : "ok";
   $("#ncSt").className = "st " + worst; $("#ncSt").textContent = { ok: "live", stale: "partial", wait: "loading" }[worst];
   const ks = status("ncKal"); $("#ncKalSt").className = "st " + ks; $("#ncKalSt").textContent = { ok: "live", stale: "stale", down: "down", blocked: "blocked", wait: "loading", off: "off" }[ks] || ks;
-  hero.innerHTML = R["5m"] || R["15m"] ? `<div class="ncg">${["5m", "15m"].map((tf) => (R[tf] ? ncCard(R[tf]) : `<div class="ncc mut"><div class="unavail">Loading ${tf}…</div></div>`)).join("")}</div>` : `<div class="unavail">Waiting for a live price and candles…</div>`;
+  if (!R["5m"] && !R["15m"]) { if (!hero.querySelector(".unavail")) hero.innerHTML = `<div class="unavail">Waiting for a live price and candles…</div>`; }
+  else {
+    if (!hero.querySelector(".ncg")) hero.innerHTML = `<div class="ncg">${ncCardShell("15m")}${ncCardShell("5m")}</div>`;
+    ["5m", "15m"].forEach((tf) => { const el = hero.querySelector(`.ncc[data-nctf="${tf}"]`); if (R[tf]) ncCardUpd(el, R[tf]); });
+  }
   const A = R[NC.tf] || R["15m"] || R["5m"];
-  $("#ncPxSrc").innerHTML = A ? `Price = ${esc(A.src)}${NC.off ? ` · ${sgn(NC.off.v, 0)} matched to Kalshi's index` : ""} · volatility ${nd(A.sigS * Math.sqrt(A.sec) * 100, 2)}% per ${A.tf}${A.hf ? ` (this hour ${nd(A.hf, 2)}× normal)` : ""} · tap a card to switch the chart` : "";
-  $("#ncTfSeg").innerHTML = ["5m", "15m"].map((t) => `<button data-nctf="${t}" aria-pressed="${NC.tf === t}">${t}</button>`).join("");
+  $("#ncPxSrc").innerHTML = A ? `Price from ${esc(A.src)}${NC.off ? `, lined up with Kalshi's index (${sgn(NC.off.v, 0)})` : ""}. A ${A.tf} candle usually moves about ${nd(A.sigS * Math.sqrt(A.sec) * 100, 2)}%${A.hf ? `; this hour runs ${nd(A.hf, 2)}× normal` : ""}. Tap a card to chart it.` : "";
+  const seg = ["5m", "15m"].map((t) => `<button data-nctf="${t}" aria-pressed="${NC.tf === t}">${t}</button>`).join(""); if ($("#ncTfSeg").innerHTML !== seg) $("#ncTfSeg").innerHTML = seg;
   ncChart(A); $("#ncWhyTf").textContent = A ? `next ${A.tf} candle` : "";
-  $("#ncWhy").innerHTML = ncWhy(A); $("#ncKal").innerHTML = ncKalHTML(R["15m"], nowS);
-  const tk = `${NC.model["5m"] ? NC.model["5m"].key : ""}|${NC.model["15m"] ? NC.model["15m"].key : ""}|${NC.log.length}|${NC.log.filter((e) => e.y != null).length}|${new Date().getUTCHours()}`;
+  $("#ncWhy").innerHTML = ncWhy(A); const kh = ncKalHTML(R["15m"]); if ($("#ncKal").innerHTML !== kh) $("#ncKal").innerHTML = kh;
+  const tk = `${NC.model["5m"] ? NC.model["5m"].key : ""}|${NC.model["15m"] ? NC.model["15m"].key : ""}|${NC.log.length}|${NC.log.filter((e) => e.y != null).length}|${new Date().getUTCHours()}|${document.documentElement.dataset.cs}`;
   if ($("#ncTrust").dataset.k !== tk) { $("#ncTrust").innerHTML = ncTrustHTML(nowS); $("#ncTrust").dataset.k = tk; }
 }
-// the cards are redrawn every second, so pick on pointer down/up (a click can get lost when the element is replaced mid-tap)
+// pick a timeframe on pointer down/up (the seg buttons are rebuilt as they update)
 let ncPd = null;
 document.addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-nctf]"); ncPd = b ? { tf: b.dataset.nctf, x: e.clientX, y: e.clientY } : null; });
+document.addEventListener("keydown", (e) => { const b = e.target.closest && e.target.closest(".ncc[data-nctf]"); if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); NC.tf = b.dataset.nctf; LS.set("ncTf", NC.tf); drawNext(); } });
 document.addEventListener("pointerup", (e) => { if (ncPd && Math.hypot(e.clientX - ncPd.x, e.clientY - ncPd.y) < 12) { NC.tf = ncPd.tf; LS.set("ncTf", NC.tf); drawNext(); } ncPd = null; });
 window.addEventListener("resize", () => { if (ncOn()) drawNext(); });
 const _dNc = drawStage2;

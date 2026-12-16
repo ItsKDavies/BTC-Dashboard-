@@ -11,5 +11,5 @@ const { chromium } = require('playwright'); const fs = require('fs'); const mock
   await p.goto('http://dash.test/'); await p.waitForTimeout(7000);
   await p.evaluate(()=>{ document.querySelectorAll('.toast,.sigtoast,[class*=toast]').forEach(e=>e.remove()); });
   const panels = await p.$$('[data-view="next"] > .panel');
-  for (let i=0;i<3;i++) await panels[i].screenshot({ path: `s3/ncp${i}-${w}-${theme}.png` });
+  for (let i=0;i<panels.length;i++) await panels[i].screenshot({ path: `s3/ncp${i}-${w}-${theme}.png` });
   await b.close(); })();
